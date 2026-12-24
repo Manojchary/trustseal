@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { keepGoodCopy, repairChain } from "./chain-state.mjs";
 import { bin } from "./foundry.mjs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -36,14 +37,19 @@ for (const [port, name] of [...(localChain ? [[8545, "the local chain"]] : []), 
 
 const children = [];
 let stopping = false;
-const stop = (code = 0) => {
+const windows = process.platform === "win32";
+/** `told`: the terminal already passed Ctrl+C to every child, as Windows does. */
+const stop = (code = 0, told = false) => {
   if (stopping) return;
   stopping = true;
-  for (const c of children) c.kill("SIGINT");
-  // The API closes its database before it exits; give it time, then stop whatever is left.
+  if (localChain) keepGoodCopy(data);
   const left = () => children.filter((c) => c.exitCode === null && c.signalCode === null);
+  // On Windows kill() ends a program at once, even while it is saving, so there we let Ctrl+C do its work.
+  if (!(windows && told)) for (const c of left()) c.kill("SIGINT");
+  // The chain and the database save before they exit; give them time, then stop whatever is left.
   const started = Date.now();
-  setInterval(() => { if (!left().length) process.exit(code); if (Date.now() - started > 9000) { left().forEach((c) => c.kill("SIGKILL")); process.exit(code); } }, 100);
+  const end = () => { if (localChain) keepGoodCopy(data); process.exit(code); };
+  setInterval(() => { if (!left().length) end(); if (Date.now() - started > (windows ? 20_000 : 9000)) { left().forEach((c) => c.kill("SIGKILL")); end(); } }, 100);
 };
 const run = (name, cmd, args, opts = {}) => {
   const c = spawn(cmd, args, { stdio: ["ignore", "inherit", "inherit"], ...opts });
@@ -51,14 +57,19 @@ const run = (name, cmd, args, opts = {}) => {
   c.on("exit", (code) => { if (!stopping) { console.error(`${name} stopped (code ${code}).`); stop(1); } });
   return c;
 };
-process.on("SIGINT", () => stop());
+process.on("SIGINT", () => stop(0, true));
 process.on("SIGTERM", () => stop());
-process.on("SIGHUP", () => stop());
+process.on("SIGHUP", () => stop(0, true)); // on Windows, closing the window; every child hears it too
+process.on("SIGBREAK", () => stop(0, true));
 
 const node = process.execPath;
 if (localChain) {
+  const state = repairChain(data);
+  if (state === "restored") console.log("The saved chain was incomplete, so TrustSeal went back to the last complete copy (a few seconds older).");
+  if (state === "fresh") console.log("The saved chain was damaged and can't be used. Starting a fresh demo.");
   run("Local chain", bin("anvil"), ["--silent", "--state", path.join(data, "chain.json"), "--state-interval", "3"]);
   await waitFor(8545, "The local chain");
+  setInterval(() => keepGoodCopy(data), 2000);
 }
 run("API", node, ["--import", "tsx", "src/main.ts"], { cwd: "apps/api" });
 await waitFor(apiPort, "The API");
