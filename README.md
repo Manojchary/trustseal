@@ -94,7 +94,7 @@ Choose **one**. Both run the same demo.
 | | Choose it if | Install | Check it in a new terminal |
 |---|---|---|---|
 | **A. Node.js** | You want the quicker setup | The **LTS** version from [nodejs.org](https://nodejs.org) (22 or newer) | `node --version` shows `v22` or higher |
-| **B. Docker** | You already use Docker | [Docker Desktop](https://www.docker.com/products/docker-desktop/). Open it and wait until its engine is running. | `docker compose version` shows a version |
+| **B. Docker** | You already use Docker | [Docker Desktop](https://www.docker.com/products/docker-desktop/). Open it and wait until it says **Engine running**. No Docker account is needed: skip the sign-in. | `docker ps` shows a line starting with `CONTAINER ID`, not an error |
 
 You also need an internet connection for the first start, and about 1 GB of free memory. Allow 2 GB of free disk space for Node.js, or 5 GB for Docker.
 
@@ -120,7 +120,7 @@ npm ci
 npm run dev
 ```
 
-**B. Docker:** run this. The first time, it downloads and builds everything, which can take 5 to 10 minutes.
+**B. Docker:** Docker Desktop must be open and say **Engine running**, every time you start TrustSeal. Then run this. The first time, it downloads and builds everything, which can take 5 to 10 minutes.
 
 ```
 docker compose up --build
@@ -159,7 +159,8 @@ The contracts, API, database and web app are now all working together. Go on to 
 | `can only install with an existing package-lock.json`, `Could not read package.json` or `no configuration file provided` | The terminal is in the wrong folder. Repeat Step 3. |
 | `The packages aren't installed yet` | Run `npm ci` first. |
 | `Port ... is already in use` or `port is already allocated` | Another copy of TrustSeal, or another program, is using it. Close it and try again. Node.js uses ports 3000, 4000 and 8545. Docker uses 3000. |
-| `Cannot connect to the Docker daemon`, or an error about `docker_engine` | Open Docker Desktop and wait until its engine is running. |
+| `failed to connect to the docker API`, `dockerDesktopLinuxEngine`, or `Cannot connect to the Docker daemon` | Docker is installed but not running. Open **Docker Desktop**, skip the sign-in, and wait until it says **Engine running**. When `docker ps` shows no error, run `docker compose up --build` again. |
+| Docker Desktop never says **Engine running** | On Windows, run `wsl --update`, restart the computer and open Docker Desktop again. If it still doesn't start, use Node.js instead (option A). It doesn't need Docker. |
 | `Local chain stopped (code 3221225781)` | Windows is missing a Microsoft component. Install the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), then try again. |
 | `npm ci` fails or stops halfway | Delete the `node_modules` folder and run it again. If the project is in OneDrive, move it out first. |
 | "Open TrustSeal at http://localhost:3000 and try again" | The address bar shows `127.0.0.1`. Use `localhost`. |
