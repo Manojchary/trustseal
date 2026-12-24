@@ -11,7 +11,7 @@ Built for the Elan & nVision 2027 Blockchain Hackathon, IIT Hyderabad.
 You need [Node.js](https://nodejs.org) 22 or newer. Nothing else: no Docker, PostgreSQL or MetaMask.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
