@@ -8,7 +8,13 @@ Built for the Elan & nVision 2027 Blockchain Hackathon, IIT Hyderabad.
 
 > **Status:** a working prototype. The demo runs on your computer with its own private test blockchain. All organizations and people in it are fictional.
 
-**Contents:** [The problem](#the-problem) · [Use cases](#real-world-use-cases) · [How it works](#how-it-works) · [Run it](#run-it) · [Test it yourself](#test-it-yourself) · [Architecture](#architecture) · [Limits](#honest-limits)
+## Watch the demo
+
+[![Play the TrustSeal demo video](docs/demo-video.png)](https://drive.google.com/file/d/1vg0n3j_VhbpPAifQtWd0D4EZWs-7F7Uk/view?usp=sharing)
+
+**[Watch the video](https://drive.google.com/file/d/1vg0n3j_VhbpPAifQtWd0D4EZWs-7F7Uk/view?usp=sharing)** (3 min 20 s, with captions). It shows a certificate being issued, shared, checked and revoked, and what happens to forged ones.
+
+**Contents:** [Demo video](#watch-the-demo) · [The problem](#the-problem) · [Use cases](#real-world-use-cases) · [How it works](#how-it-works) · [Run it](#run-it) · [Test it yourself](#test-it-yourself) · [Architecture](#architecture) · [Limits](#honest-limits)
 
 ## The problem
 
