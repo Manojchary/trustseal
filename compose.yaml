@@ -2,7 +2,9 @@
 services:
   trustseal:
     build: .
-    env_file: [{ path: .env, required: false }] # only needed for real email
+    environment: # only for real email; Docker reads these from .env if you made one
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     ports: ["127.0.0.1:3000:3000"]
     volumes: ["demo:/data"]
 volumes:

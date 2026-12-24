@@ -7,6 +7,9 @@ import path from "node:path";
 import { keepGoodCopy, repairChain } from "./chain-state.mjs";
 import { bin } from "./foundry.mjs";
 
+const giveUp = (text) => { console.error(`\n${text}\n`); process.exit(1); };
+if (Number(process.versions.node.split(".")[0]) < 22) giveUp(`TrustSeal needs Node.js 22 or newer, and this is ${process.version}. Install the LTS version from https://nodejs.org, open a new terminal and try again.`);
+if (!existsSync("node_modules/next")) giveUp("The packages aren't installed yet. Run this first, in this folder: npm ci");
 if (existsSync(".env")) process.loadEnvFile(".env");
 const production = process.argv.includes("--production");
 const localChain = !process.env.RPC_URL;
@@ -54,7 +57,13 @@ const stop = (code = 0, told = false) => {
 const run = (name, cmd, args, opts = {}) => {
   const c = spawn(cmd, args, { stdio: ["ignore", "inherit", "inherit"], ...opts });
   children.push(c);
-  c.on("exit", (code) => { if (!stopping) { console.error(`${name} stopped (code ${code}).`); stop(1); } });
+  c.on("error", (e) => { console.error(`${name} couldn't start: ${e.message}`); stop(1); });
+  c.on("exit", (code) => {
+    if (stopping) return;
+    console.error(`${name} stopped (code ${code}).`);
+    if (code === 3221225781) console.error("Windows is missing the Microsoft Visual C++ runtime. Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe and try again.");
+    stop(1);
+  });
   return c;
 };
 process.on("SIGINT", () => stop(0, true));

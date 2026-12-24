@@ -85,49 +85,89 @@ The list of authorized issuers must not belong to one company or sit in a databa
 
 ## Run it
 
-Choose **one** way. Both open the same demo at **http://localhost:3000**. You don't need MetaMask or any crypto funds.
+This takes you from nothing to a running demo. It works on Windows, macOS and Linux. You **don't** need MetaMask, crypto funds, a database, an account or any settings.
 
-First, download this repository (**Code > Download ZIP**, then extract it) or clone it. Open a terminal in the folder that contains `package.json`.
+### Step 1: install one tool
 
-### Option A: Docker
+Choose **one**. Both run the same demo.
 
-You need [Docker Desktop](https://www.docker.com/products/docker-desktop/), running, with about 1 GB of free memory.
+| | Choose it if | Install | Check it in a new terminal |
+|---|---|---|---|
+| **A. Node.js** | You want the quicker setup | The **LTS** version from [nodejs.org](https://nodejs.org) (22 or newer) | `node --version` shows `v22` or higher |
+| **B. Docker** | You already use Docker | [Docker Desktop](https://www.docker.com/products/docker-desktop/). Open it and wait until its engine is running. | `docker compose version` shows a version |
 
-| To | Do this |
+You also need an internet connection for the first start, and about 1 GB of free memory. Allow 2 GB of free disk space for Node.js, or 5 GB for Docker.
+
+### Step 2: get the code
+
+[**Download the ZIP**](https://github.com/Manojchary/trustseal/archive/refs/heads/main.zip) and extract it. On Windows, right-click the file and choose **Extract All**. A short folder outside OneDrive works best, such as `C:\trustseal`.
+
+If you use Git, you can run this instead: `git clone https://github.com/Manojchary/trustseal.git`
+
+### Step 3: open a terminal in the project folder
+
+Open the extracted folder until you see `package.json` and `README.md`. Windows often puts one `trustseal-main` folder inside another.
+
+- **Windows:** click the address bar at the top of that File Explorer window, type `cmd` and press **Enter**.
+- **macOS and Linux:** open Terminal, type `cd ` with a space, drag the folder into the window and press **Enter**.
+
+### Step 4: start it
+
+**A. Node.js:** run these two commands, one after the other. The first is needed only once.
+
+```
+npm ci
+npm run dev
+```
+
+**B. Docker:** run this. The first time, it downloads and builds everything, which can take 5 to 10 minutes.
+
+```
+docker compose up --build
+```
+
+### Step 5: check that it worked
+
+1. Wait until the terminal shows this, and keep that window open:
+
+   ```
+   TrustSeal is running: http://localhost:3000
+   Demo mode, on a local test chain. Press Ctrl+C to stop.
+   ```
+
+2. Open **http://localhost:3000** in Chrome, Edge or Firefox. Type `localhost`, not `127.0.0.1`. With Node.js, each page takes a few seconds the first time.
+3. Click **Attack lab** at the top, then **Try it** beside **A genuine credential**.
+
+   **Expected:** ✅ **Verified**, with **9 of 9 checks passed**.
+
+The contracts, API, database and web app are now all working together. Go on to [Test it yourself](#test-it-yourself).
+
+### Stop, restart and reset
+
+| To | A. Node.js | B. Docker |
+|---|---|---|
+| **Stop** | Press **Ctrl+C** in the terminal. If Windows asks "Terminate batch job (Y/N)?", type `Y` and press **Enter**. | Press **Ctrl+C** in the terminal |
+| **Start again** (your demo data is kept) | `npm run dev` | `docker compose up` |
+| **Start over** (this deletes the demo data) | Stop it, run `npm run reset`, then start again | Stop it, run `docker compose down -v`, then start again |
+
+### If something goes wrong
+
+| What you see | What to do |
 |---|---|
-| **Start** | `docker compose up --build` |
-| **Stop** | Press **Ctrl+C** in that terminal |
-| **Start again** | `docker compose up` (your demo data is kept) |
-| **Start over** | `docker compose down -v` deletes the demo data. Then start again. |
-
-The first start downloads and builds everything, so it can take several minutes.
-
-### Option B: Node.js
-
-You need [Node.js](https://nodejs.org) 22 or newer.
-
-| To | Do this |
-|---|---|
-| **Install** (once) | `npm ci` |
-| **Start** | `npm run dev` |
-| **Stop** | Press **Ctrl+C** in that terminal |
-| **Start again** | `npm run dev` (your demo data is kept) |
-| **Start over** | Stop it, then `npm run reset` deletes the demo data. Then start again. |
-
-**You're ready when** the terminal says `TrustSeal is running: http://localhost:3000`.
-
-<details>
-<summary><b>If something goes wrong</b></summary>
-
-- **"Port ... is already in use":** another copy of TrustSeal, or another program, is running. Close it and try again. Option A uses port 3000. Option B uses 3000, 4000 and 8545.
-- **"Cannot connect to the Docker daemon":** open Docker Desktop and wait until it says the engine is running.
-- **`npm ci` stopped halfway:** delete the `node_modules` folder and run it again. Cloud-synced folders such as OneDrive can cause this by locking files.
-
-</details>
+| `'npm' is not recognized` or `command not found` | Install Node.js, then open a **new** terminal. |
+| `npm.ps1 cannot be loaded because running scripts is disabled` | You're in PowerShell. Use Command Prompt, as in Step 3. |
+| `can only install with an existing package-lock.json`, `Could not read package.json` or `no configuration file provided` | The terminal is in the wrong folder. Repeat Step 3. |
+| `The packages aren't installed yet` | Run `npm ci` first. |
+| `Port ... is already in use` or `port is already allocated` | Another copy of TrustSeal, or another program, is using it. Close it and try again. Node.js uses ports 3000, 4000 and 8545. Docker uses 3000. |
+| `Cannot connect to the Docker daemon`, or an error about `docker_engine` | Open Docker Desktop and wait until its engine is running. |
+| `Local chain stopped (code 3221225781)` | Windows is missing a Microsoft component. Install the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), then try again. |
+| `npm ci` fails or stops halfway | Delete the `node_modules` folder and run it again. If the project is in OneDrive, move it out first. |
+| "Open TrustSeal at http://localhost:3000 and try again" | The address bar shows `127.0.0.1`. Use `localhost`. |
+| "This request has expired" | Requests last 10 minutes. Create a new one as Priya. |
 
 ## Test it yourself
 
-Everything works in one browser tab. Use the **Demo: act as** menu at the top of the page to become a different person.
+These tests take about five minutes. Everything works in one browser tab. Use the **Demo: act as** menu at the top of the page to become a different person.
 
 ### Test 1: a genuine certificate
 
@@ -258,7 +298,7 @@ The demo people's `.example` addresses can't receive mail, so theirs always stay
 
 **What has been tested**
 
-- All automated tests pass on Linux. An earlier build also passed them on Windows.
+- All automated tests pass on Linux. An earlier build also passed them on Windows, and ran there with Docker. It has not been tried on a Mac.
 - Live mode, without the demo people, worked with PostgreSQL 16, a test mail server, HTTPS and a separate test blockchain.
 
 **What hasn't**
