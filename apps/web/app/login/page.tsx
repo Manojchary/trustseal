@@ -4,9 +4,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Button, Field, Form, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
-import { useApp, type Me } from "@/lib/app";
+import { homeFor, useApp } from "@/lib/app";
 
-const homeFor = (m: Me) => (m.council ? "/council" : m.orgs?.some((o) => o.kind === "issuer") ? "/issuer" : m.orgs?.some((o) => o.kind === "verifier") ? "/verifier" : "/wallet");
 function Login() {
   const { reload, toast } = useApp();
   const router = useRouter();

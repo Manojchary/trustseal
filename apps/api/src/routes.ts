@@ -469,9 +469,13 @@ export function routes(app: FastifyInstance) {
   app.get("/presentation-requests/:id", async (req) => {
     const r = await one("select r.*, o.legal_name, o.verified from requests r join orgs o on o.id=r.org_id where r.id=$1", [uuidParam(req)]);
     if (!r) throw notFound("That request");
+    // The employer who opens their own link is sent to its result, so tell the page who they are.
+    const s = await session(req), open = r.state === "open" && new Date(r.expires_at) > new Date();
+    const mine = !!s && !!(await one("select 1 from memberships where org_id=$1 and user_id=$2", [r.org_id, s.userId]));
+    if (mine && !open) return { id: r.id, mine, open };
     if (r.state !== "open") throw new Problem(409, "request-already-used", "This request has already been answered.");
     if (new Date(r.expires_at) < new Date()) throw new Problem(410, "request-expired", "This request expired. Ask the verifier for a new QR.");
-    return { id: r.id, verifier: { name: r.legal_name, verified: r.verified }, vct: r.vct, claims: r.claims, purpose: r.purpose, nonce: r.nonce, aud: audOf(r.id), expiresAt: r.expires_at };
+    return { id: r.id, mine, open, verifier: { name: r.legal_name, verified: r.verified }, vct: r.vct, claims: r.claims, purpose: r.purpose, nonce: r.nonce, aud: audOf(r.id), expiresAt: r.expires_at };
   });
   app.post("/presentation-requests/:id/response", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
     const envelope = body(req, EnvelopeSchema) as Envelope;

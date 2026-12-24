@@ -37,7 +37,7 @@ If an install is interrupted or fails, delete `node_modules` before trying again
 2. **Sneha Reddy** (student): open the link and add it to the wallet.
 3. **Kavitha**: Credentials tab, then *Publish batch*. Sneha's card changes to *Ready*.
 4. **Priya, Acme HR** (employer): create a request and copy its link.
-5. **Sneha**: open the link, see exactly what's asked, and share. Priya's screen updates with the result.
+5. **Sneha**: open the link, see exactly what's asked, and share. Priya's screen updates with the result. In a single tab, switch back to Priya and the result opens.
 6. **Two Council members**: suspend the institute, or record a key compromise. Check again and compare.
 7. **Sneha**: turn on Backup in the wallet's Security tab, share by link, or stop a link. **Priya**: *Get a receipt* from a result.
 8. **Attack lab**: a fake university, a forged signature, an out-of-scope issuer, an edited CGPA, a replay, an unrecorded credential and a hidden revocation. All fail, each for its own reason.

@@ -2,12 +2,12 @@
 import { labelOf, nowSec, present } from "@trustseal/verify";
 import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { Gate } from "@/components/shell";
 import { Button, Empty, Loading, Notice, Pill } from "@/components/ui";
 import { api, when } from "@/lib/api";
-import { useApp, useLoad } from "@/lib/app";
+import { homeFor, useApp, useLoad } from "@/lib/app";
 import { remember, usable } from "@/lib/holder";
 import { useWallet } from "@/lib/use-wallet";
 
@@ -18,7 +18,18 @@ function Consent() {
   const { data: r, error, reload } = useLoad<any>(`/presentation-requests/${id}`);
   const { cards } = useWallet();
   const [pick, setPick] = useState(""), [extra, setExtra] = useState<string[]>([]), [sent, setSent] = useState<any>(null);
+  const router = useRouter();
+  const finished = !!r?.mine && !r.open;
+  useEffect(() => { if (finished) router.replace(`/verifier/${id}`); }, [finished, id, router]);
   if (sent) return <div className="mx-auto max-w-md py-8 text-center" role="status"><ShieldCheck className="mx-auto mb-3 size-12 text-seal" aria-hidden /><h1 className="mb-2">Shared with {r?.verifier.name ?? "the verifier"}</h1><p className="mb-6 text-muted">{sent.result.startsWith("VALID") ? "They can see it's genuine." : `They were told: ${sent.headline}`} Their copy of your details is deleted after 24 hours.</p><Link className="link" href="/wallet">Back to my wallet</Link></div>;
+  if (!r && (error?.type === "request-already-used" || error?.type === "request-expired")) return (
+    <div className="mx-auto max-w-md py-8 text-center"><h1 className="mb-2">{error.type === "request-expired" ? "This request has expired" : "This request has been answered"}</h1>
+      <p className="mb-6 text-muted">{error.type === "request-expired" ? "Ask the verifier for a new link or QR code." : "Each request can be answered only once. If you shared a credential here, it's listed under Shared in your wallet. The verifier can see the result in their own account."}</p>
+      <Link className="link" href={homeFor(me)}>{homeFor(me) === "/wallet" ? "Go to my wallet" : "Go to my home page"}</Link></div>
+  );
+  if (r?.mine) return (
+    <div className="mx-auto max-w-md py-8 text-center">{finished ? <p role="status">Opening the result…</p> : <><h1 className="mb-2">This is your own request</h1><p className="mb-6 text-muted">The candidate answers it here, signed in to their own wallet.{config.demo && " In this demo, choose Sneha Reddy in the menu at the top."}</p><Link className="link" href={`/verifier/${id}`}>See its status</Link></>}</div>
+  );
   if (!r || !cards) return <div className="mx-auto max-w-lg"><Loading error={error} retry={reload} /></div>;
   const match = cards.filter((c) => c.c.vct === r.vct), x = match.find((c) => c.recordId === pick) ?? match.find((c) => usable(c.state)) ?? match[0];
   const type = config.types.find((t) => t.vct === r.vct)!;

@@ -36,7 +36,7 @@ test("issue, claim, publish, share a chosen part, verify", async () => {
 
   // One request, one answer.
   await sneha.goto(url);
-  await expect(sneha.getByText("This request has already been answered.")).toBeVisible();
+  await expect(sneha.getByRole("heading", { name: "This request has been answered" })).toBeVisible();
   await sneha.goto(claim);
   await expect(sneha.getByText("This credential has already been claimed.")).toBeVisible();
 });

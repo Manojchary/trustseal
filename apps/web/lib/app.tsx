@@ -9,6 +9,7 @@ export type Persona = { id: string; name: string; role: string; home: string; wa
 export type Config = { chainId: number; rpcUrl: string; addresses: Addresses; deploymentId: string; publicUrl: string; explorerTx: string | null; demo: boolean; mail: boolean; types: CredentialType[]; reasons: string[]; statusReasons: string[]; personas: Persona[] };
 export type Org = { id: string; kind: "issuer" | "verifier"; legal_name: string; domain: string | null; issuer_id: Hex | null; roles: string[]; verified: boolean };
 export type Me = { user: { id: string; email: string; name: string | null } | null; wallet?: Hex | null; council?: boolean; orgs?: Org[]; passkeys?: number };
+export const homeFor = (m: Me) => (m.council ? "/council" : m.orgs?.some((o) => o.kind === "issuer") ? "/issuer" : m.orgs?.some((o) => o.kind === "verifier") ? "/verifier" : "/wallet");
 export type Tx = { to: Hex; data: Hex };
 type Ctx = { config: Config; me: Me; reload: () => Promise<Me>; actAs: (p: Persona) => Promise<void>; connectWallet: () => Promise<void>; sendTx: (tx: Tx) => Promise<Hex>; signOut: () => Promise<void>; toast: (m: string, bad?: boolean) => void };
 
