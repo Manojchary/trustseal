@@ -28,6 +28,8 @@ Open **http://localhost:3000**. The first start takes a few seconds longer becau
 
 If port 3000, 4000 or 8545 is busy, the start command says which one.
 
+If an install is interrupted or fails, delete `node_modules` before trying again. Avoid cloud-synced folders such as OneDrive if you can: syncing can lock files during the install.
+
 ## Try the demo
 
 1. **Dr. Kavitha Rao** (issuer): fill in the form with `sneha@student.example` and create an invite. Copy the claim link.

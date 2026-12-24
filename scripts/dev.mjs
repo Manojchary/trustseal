@@ -55,6 +55,6 @@ const next = path.resolve("node_modules/next/dist/bin/next");
 const web = { cwd: "apps/web", env: { ...process.env, API_URL: `http://127.0.0.1:${apiPort}`, NEXT_TELEMETRY_DISABLED: "1" } };
 // The API address is fixed at build time, so build with the same settings the server will use.
 if (production && spawnSync(node, [next, "build"], { ...web, stdio: "inherit" }).status !== 0) { console.error("The web build failed."); stop(1); await new Promise(() => {}); }
-run("Web app", node, [next, production ? "start" : "dev", "-p", String(webPort)], web);
+run("Web app", node, [next, production ? "start" : "dev", "-p", String(webPort), "-H", "127.0.0.1"], web);
 await waitFor(webPort, "The web app");
 console.log(`\n  TrustSeal is running: ${webUrl}\n  Press Ctrl+C to stop.\n`);
