@@ -10,9 +10,9 @@ Built for the Elan & nVision 2027 Blockchain Hackathon, IIT Hyderabad.
 
 ## Watch the demo
 
-[![Play the TrustSeal demo video](docs/demo-video.png)](https://drive.google.com/file/d/1vg0n3j_VhbpPAifQtWd0D4EZWs-7F7Uk/view?usp=sharing)
+https://github.com/user-attachments/assets/1cc654a7-9cfd-4c62-be34-140df4203158
 
-**[Watch the video](https://drive.google.com/file/d/1vg0n3j_VhbpPAifQtWd0D4EZWs-7F7Uk/view?usp=sharing)** (3 min 20 s, with captions). It shows a certificate being issued, shared, checked and revoked, and what happens to forged ones.
+The video is 3 min 20 s, with captions. It shows a certificate being issued, shared, checked and revoked, and what happens to forged ones. If it doesn't play here, [watch it on Google Drive](https://drive.google.com/file/d/1vg0n3j_VhbpPAifQtWd0D4EZWs-7F7Uk/view?usp=sharing).
 
 **Contents:** [Demo video](#watch-the-demo) · [The problem](#the-problem) · [Use cases](#real-world-use-cases) · [How it works](#how-it-works) · [Run it](#run-it) · [Test it yourself](#test-it-yourself) · [Architecture](#architecture) · [Limits](#honest-limits)
 
