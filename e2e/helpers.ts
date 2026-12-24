@@ -5,6 +5,7 @@ export async function person(browser: Browser, id: string): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(String(e)));
+  page.on("console", (m) => { if (/content security policy/i.test(m.text())) problems.push(m.text()); });
   (page as any).problems = problems;
   await page.goto("/");
   await page.getByLabel("Demo: act as").selectOption(id);
@@ -53,7 +54,7 @@ export async function check(acme: Page, sneha: Page, pick?: string) {
   const url = await request(acme);
   await sneha.goto(url);
   if (pick) await sneha.getByLabel("Which one?").selectOption(pick);
-  await button(sneha, "Share");
+  await button(sneha, /^Share \d/);
   await expect(sneha.getByRole("heading", { name: /^Shared with/ })).toBeVisible();
   const banner = acme.locator("[data-result]").first();
   await expect(banner).toBeVisible();

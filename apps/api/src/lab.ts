@@ -65,7 +65,17 @@ const attacks: Record<string, () => Promise<any>> = {
   genuine: async () => { const n = token(); return runVerify(await (await make(EIT, { anchorWith: DEMO_KEYS[4] })).show(["name", "graduationYear"], n, "lab"), { expected: { nonce: n, aud: "lab" }, requiredClaims: ["graduationYear"] }); },
 };
 let queue: Promise<unknown> = Promise.resolve();
+// Browsers reach the demo chain through here, so the chain itself (and its admin commands) stays private.
+const RPC = new Set(["eth_blockNumber", "eth_call", "eth_chainId", "eth_estimateGas", "eth_feeHistory", "eth_gasPrice", "eth_getBalance", "eth_getBlockByHash", "eth_getBlockByNumber", "eth_getCode", "eth_getLogs", "eth_getTransactionByHash", "eth_getTransactionCount", "eth_getTransactionReceipt", "eth_maxPriorityFeePerGas", "eth_sendRawTransaction", "net_version", "web3_clientVersion"]);
 export function labRoutes(app: FastifyInstance) {
+  app.post("/rpc", async (req) => {
+    needDemo();
+    const calls = (Array.isArray(req.body) ? req.body : [req.body]) as { id?: unknown; method?: string }[];
+    if (calls.length > 50) throw new Problem(400, "invalid-request", "Too many calls at once");
+    const refused = calls.find((c) => !RPC.has(String(c?.method)));
+    if (refused) return { jsonrpc: "2.0", id: refused.id ?? null, error: { code: -32601, message: "Method not available" } };
+    return (await fetch(config.rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(req.body) })).json();
+  });
   app.post("/demo/attacks/:name", async (req) => {
     needDemo();
     const { name } = req.params as { name: string };

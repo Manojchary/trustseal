@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CreateOrg } from "@/components/onboarding";
 import { Gate } from "@/components/shell";
-import { Button, Empty, Field, Loading, Notice, Pill } from "@/components/ui";
+import { Button, Empty, Field, Form, Loading, Notice, Pill } from "@/components/ui";
 import { api, when } from "@/lib/api";
 import { useApp, useLoad } from "@/lib/app";
 
@@ -22,6 +22,7 @@ function Home() {
   const history = useLoad<any[]>("/verifier/history", 5000);
   const claims = type.claims.filter((c) => ask[c.key]).map((c) => ({ name: c.key, required: ask[c.key] === "required" }));
   return (
+    <><Confirm />
     <div className="grid items-start gap-10 lg:grid-cols-[3fr_2fr]">
       <section>
         <h1 className="mb-1">Ask for a credential</h1><p className="mb-6 text-muted">Ask only for what you need. The candidate sees every detail before sharing.</p>
@@ -38,6 +39,20 @@ function Home() {
       <section><h2 className="mb-1">Recent checks</h2><p className="mb-3 text-sm text-muted">Results stay here. The candidate&apos;s details are deleted after 24 hours.</p>
         {!history.data ? <Loading error={history.error} retry={history.reload} /> : !history.data.length ? <Empty>No checks yet.</Empty> : <ul className="divide-y divide-line rounded-xl border border-line bg-white">{history.data.map((r) => <li key={r.id}><Link href={`/verifier/${r.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50"><div className="min-w-0 flex-1"><p className="truncate font-medium">{r.issuer ?? r.type}</p><p className="text-sm text-muted">{r.type}, {when(r.created_at)}</p></div><Pill value={r.result ?? (new Date(r.expires_at) < new Date() ? "Request expired" : "Waiting")} /></Link></li>)}</ul>}
       </section>
-    </div>
+    </div></>
+  );
+}
+/** Until the domain is confirmed, holders see a warning next to this verifier's name. */
+function Confirm() {
+  const { toast } = useApp();
+  const org = useLoad<any>("/verifier/org");
+  const [domain, setDomain] = useState("");
+  if (!org.data || org.data.verified) return null;
+  return (
+    <details className="card mb-8"><summary className="font-semibold">Confirm who you are</summary>
+      <Form className="mt-3 max-w-xl space-y-3"><p className="text-sm">Candidates see &ldquo;identity isn&apos;t confirmed&rdquo; next to {org.data.name}. Prove you own your domain to remove it.</p>
+        {org.data.txtRecord ? <><p className="text-sm">Add this TXT record to {org.data.domain}, then check it.</p><p className="break-all rounded-lg bg-slate-100 p-3 font-mono text-sm">{org.data.txtRecord}</p><Button onClick={async () => { await api("/verifier/domain/check", {}); toast("Confirmed. Candidates no longer see the warning."); await org.reload(); }}>Check the record</Button></>
+          : <><Field label="Official domain" hint="For example company.com">{(id) => <input id={id} className="field" value={domain} autoCapitalize="none" onChange={(e) => setDomain(e.target.value)} />}</Field><Button disabled={!domain.includes(".")} onClick={async () => { await api("/verifier/domain", { domain }); await org.reload(); }}>Continue</Button></>}
+      </Form></details>
   );
 }

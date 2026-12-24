@@ -22,9 +22,10 @@ Open **http://localhost:3000**. The first start takes a few seconds longer becau
 | `npm run dev` | Local chain, API and web app together. Data is kept between runs. |
 | `npm run reset` | Clears the local demo data (stop the app first). |
 | `npm start` | The same, with an optimized web build. |
-| `npm test` | Verification, Merkle, CSV and validation tests. |
+| `npm test` | Verification, Merkle, CSV, mail and activity-log tests. |
 | `npm run contracts:test` | Solidity unit, fuzz and invariant tests. Downloads the Solidity compiler the first time. |
-| `npm run e2e` | Full flows in a real browser, on separate throwaway data. Stop `npm run dev` first, and run `npx playwright install chromium` once. |
+| `npm run e2e` | Full flows in a real browser, on separate throwaway data. Stop `npm run dev` first, and run `npx playwright install chromium` once (Windows uses its own Edge). |
+| `npm run audit:verify` | Recomputes the activity log and reports any change. In demo mode, stop the app first. |
 
 If port 3000, 4000 or 8545 is busy, the start command says which one.
 
@@ -38,7 +39,8 @@ If an install is interrupted or fails, delete `node_modules` before trying again
 4. **Priya, Acme HR** (employer): create a request and copy its link.
 5. **Sneha**: open the link, see exactly what's asked, and share. Priya's screen updates with the result.
 6. **Two Council members**: suspend the institute, or record a key compromise. Check again and compare.
-7. **Attack lab**: a fake university, a forged signature, an out-of-scope issuer, an edited CGPA, a replay, an unrecorded credential and a hidden revocation. All fail, each for its own reason.
+7. **Sneha**: turn on Backup in the wallet's Security tab, share by link, or stop a link. **Priya**: *Get a receipt* from a result.
+8. **Attack lab**: a fake university, a forged signature, an out-of-scope issuer, an edited CGPA, a replay, an unrecorded credential and a hidden revocation. All fail, each for its own reason.
 
 Switching people in one browser is fine. For a side-by-side demo, use a second browser profile.
 
@@ -65,22 +67,27 @@ Switching people in one browser is fine. For a side-by-side demo, use a second b
 
 Design documents are in [`docs/blueprint`](docs/blueprint/README.md). Where the build differs, see [`docs/build-notes.md`](docs/build-notes.md).
 
-## Use a public testnet (optional)
+## Send real emails
 
-The contracts work on any EVM chain. For Polygon Amoy:
+Out of the box, sign-in codes and claim links appear on screen. To send them by email, on your own computer or online:
 
-1. Copy `.env.example` to `.env`. Set `RPC_URL`, `CHAIN_ID=80002`, `MASTER_KEY`, `DEPLOYER_PRIVATE_KEY` (a funded **testnet-only** key), `COUNCIL_ADDRESSES` (three wallets) and `SMTP_URL`.
-2. Run `npm run deploy`, then `npm start`.
+1. Run `npm run setup`. It creates a private `.env` file.
+2. In `.env`, fill in `SMTP_URL` and `MAIL_FROM`. The file shows the format for Gmail and other providers.
+3. Run `npm run mail:test -- you@your-address` and check that the message arrives.
+4. Restart the app.
 
-Outside the local chain, demo people and the attack lab are switched off, and Council members and issuers sign with a browser wallet such as MetaMask. Set `PUBLIC_URL` to an HTTPS address before issuing. Phones also need HTTPS to use the wallet.
+Invites are queued and tried again if the mail server is busy. The issuer sees "Email failed" when an address is refused. The demo people's `.example` addresses can't receive mail, so theirs always stay on screen.
 
-This mode has not been run against Amoy yet.
+## Put it online
+
+There are two ways: the demo, which needs no blockchain funds, and live mode on a public testnet. Both are in **[docs/deploy.md](docs/deploy.md)**.
 
 ## Honest limits
 
 - The contracts haven't been professionally audited. Use testnets only.
+- Live mode was tested with PostgreSQL 16, a test mail server, HTTPS and a separate test chain, but not yet on Polygon Amoy or with a real mail provider.
 - Selective disclosure isn't zero-knowledge. Two employers who compare notes can tell they saw the same credential.
 - Issuer signing keys are encrypted on the server. A production service should use an HSM.
-- A credential is locked to one browser. If the device is lost, the issuer has to issue it again.
+- A credential is locked to one browser. An encrypted backup shows it on a new device, but the issuer has to approve a new one before it can be shared from there.
 - The Council proves that several parties agreed, not that they were right.
 - The demo organizations are fictional, and the demo wallets use publicly known test keys that work only on the local chain.

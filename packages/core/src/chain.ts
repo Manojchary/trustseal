@@ -29,7 +29,7 @@ export interface ChainReader {
 export class RegistryReader implements ChainReader {
   constructor(public client: PublicClient, public addresses: Addresses) {}
   static connect(cfg: ChainConfig) {
-    return new RegistryReader(createPublicClient({ transport: http(cfg.rpcUrl, { retryCount: 2, timeout: 8000 }) }), cfg.addresses);
+    return new RegistryReader(createPublicClient({ transport: http(cfg.rpcUrl, { retryCount: 1, timeout: 5000 }) }), cfg.addresses);
   }
   private tr = () => ({ address: this.addresses.trustRegistry, abi: TrustRegistry.abi }) as const;
 

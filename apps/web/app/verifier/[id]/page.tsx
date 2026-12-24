@@ -31,6 +31,7 @@ export default function RequestPage() {
         <div className="card flex flex-col items-center gap-6 sm:flex-row sm:items-start"><Qr value={r.url} /><div className="space-y-3"><p className="font-semibold" role="status">Waiting for the candidate…</p><p className="text-sm">They scan this code, or open the link you send them.</p><p className="flex flex-wrap items-center gap-2 text-sm"><a className="link" href={r.url} data-testid="request-url">Request link</a><Hash value={r.url} /></p><p className="text-sm text-muted">Expires in <span className="tabular-nums">{left}</span></p></div></div>
       )) : (
         <>
+          <p className="mb-4"><Link className="link" href={`/verifier/${id}/receipt`}>Get a receipt</Link></p>
           <Outcome outcome={r.outcome} issuer={r.issuer} purged={r.purged} />
           <section className="card mt-4">
             <h2>Don&apos;t want to trust our server?</h2><p className="mb-3 mt-1 text-sm text-muted">Repeat all nine checks in this browser, reading the blockchain directly.</p>

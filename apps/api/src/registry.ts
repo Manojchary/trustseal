@@ -2,7 +2,7 @@ import { AnchorRegistry, RegistryReader, StatusRegistry, TrustRegistry, CREDENTI
 import { createWalletClient, http, parseEventLogs, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { config, type Deployment } from "./config";
-import { audit, one, q } from "./db";
+import { audit, getMeta, one, q, setMeta } from "./db";
 
 export let deployment: Deployment;
 export let chain: RegistryReader;
@@ -12,9 +12,18 @@ export function connect(d: Deployment) {
   events = [];
   nextBlock = BigInt(d.block);
 }
+/** Pick up where the last run stopped instead of reading the chain from the first block again. */
+export async function loadEvents() {
+  const at = await getMeta(`cursor:${deployment.deploymentId}`);
+  if (!at) return void (await q("delete from chain_events"));
+  events = (await q("select data from chain_events order by block, idx")).map((r) => r.data as ChainEvent);
+  nextBlock = BigInt(at);
+}
 export type ChainEvent = { name: string; contract: string; args: Record<string, any>; block: number; time: number; tx: Hex; index: number };
 let events: ChainEvent[] = [];
 let nextBlock = 0n;
+let syncedAt = 0;
+export const lastSync = () => syncedAt;
 let running: Promise<void> | null = null;
 const abis = [...TrustRegistry.abi, ...AnchorRegistry.abi, ...StatusRegistry.abi];
 const blockTimes = new Map<bigint, number>();
@@ -32,13 +41,17 @@ async function pull() {
       fresh.push({ name: l.eventName, contract: l.address, args, block: Number(l.blockNumber), time: blockTimes.get(l.blockNumber)!, tx: l.transactionHash, index: l.logIndex });
     }
     for (const e of fresh) await apply(e);
+    for (const e of fresh) await q("insert into chain_events values ($1,$2,$3) on conflict do nothing", [e.block, e.index, JSON.stringify(e)]);
+    await setMeta(`cursor:${deployment.deploymentId}`, String(to + 1n));
     events.push(...fresh);
+    blockTimes.clear();
     nextBlock = to + 1n;
   }
 }
 /** Bring the event cache up to date. The database only mirrors the chain; the chain always wins. */
 export async function sync() {
-  running ??= pull().finally(() => (running = null));
+  if (!running && Date.now() - syncedAt < config.syncEveryMs) return; // public RPC services limit how often we may ask
+  running ??= pull().then(() => { syncedAt = Date.now(); }).finally(() => (running = null));
   await running;
 }
 export const allEvents = () => events;

@@ -1,4 +1,5 @@
-// Starts the local chain, the API and the web app together. Ctrl+C stops all three.
+// Starts the local chain (unless RPC_URL is set), the API and the web app together. Ctrl+C stops everything.
+// --production uses the optimized web build; --built skips making that build (the container image already has it).
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import net from "node:net";
@@ -8,12 +9,18 @@ import { bin } from "./foundry.mjs";
 if (existsSync(".env")) process.loadEnvFile(".env");
 const production = process.argv.includes("--production");
 const localChain = !process.env.RPC_URL;
+process.env.PUBLIC_URL ||= process.env.RENDER_EXTERNAL_URL || ""; // Render tells the app its own address
+if (!process.env.PUBLIC_URL) delete process.env.PUBLIC_URL;
 const webUrl = process.env.PUBLIC_URL || "http://localhost:3000";
-const apiPort = Number(process.env.API_PORT || 4000);
-const webPort = Number(process.env.WEB_PORT || 3000);
+const built = process.argv.includes("--built");
+const apiPort = built ? 4000 : Number(process.env.API_PORT || 4000); // the web build has this address fixed inside it
+if (built) process.env.API_PORT = "4000";
+const webPort = Number(process.env.PORT || 3000);
+const webHost = process.env.WEB_HOST || "127.0.0.1"; // this computer only, unless a container or server asks for more
 const data = path.resolve(process.env.DATA_DIR || ".data");
 process.env.DATA_DIR = data; // absolute, because the API runs from its own folder
 mkdirSync(data, { recursive: true });
+if (webPort === apiPort) { console.error(`PORT can't be ${apiPort}: TrustSeal uses that port internally.`); process.exit(1); }
 
 const busy = (port) => new Promise((done) => {
   const s = net.connect({ port, host: "127.0.0.1" });
@@ -33,7 +40,10 @@ const stop = (code = 0) => {
   if (stopping) return;
   stopping = true;
   for (const c of children) c.kill("SIGINT");
-  setTimeout(() => process.exit(code), 1500);
+  // The API closes its database before it exits; give it time, then stop whatever is left.
+  const left = () => children.filter((c) => c.exitCode === null && c.signalCode === null);
+  const started = Date.now();
+  setInterval(() => { if (!left().length) process.exit(code); if (Date.now() - started > 9000) { left().forEach((c) => c.kill("SIGKILL")); process.exit(code); } }, 100);
 };
 const run = (name, cmd, args, opts = {}) => {
   const c = spawn(cmd, args, { stdio: ["ignore", "inherit", "inherit"], ...opts });
@@ -43,6 +53,7 @@ const run = (name, cmd, args, opts = {}) => {
 };
 process.on("SIGINT", () => stop());
 process.on("SIGTERM", () => stop());
+process.on("SIGHUP", () => stop());
 
 const node = process.execPath;
 if (localChain) {
@@ -52,9 +63,11 @@ if (localChain) {
 run("API", node, ["--import", "tsx", "src/main.ts"], { cwd: "apps/api" });
 await waitFor(apiPort, "The API");
 const next = path.resolve("node_modules/next/dist/bin/next");
-const web = { cwd: "apps/web", env: { ...process.env, API_URL: `http://127.0.0.1:${apiPort}`, NEXT_TELEMETRY_DISABLED: "1" } };
+// The web server faces the internet and needs no secrets, so it doesn't get them.
+const { MASTER_KEY, DATABASE_URL, SMTP_URL, RPC_URL, DEPLOYER_PRIVATE_KEY, POSTGRES_PASSWORD, ...open } = process.env;
+const web = { cwd: "apps/web", env: { ...open, NODE_ENV: production ? "production" : "development", API_URL: `http://127.0.0.1:${apiPort}`, NEXT_TELEMETRY_DISABLED: "1" } };
 // The API address is fixed at build time, so build with the same settings the server will use.
-if (production && spawnSync(node, [next, "build"], { ...web, stdio: "inherit" }).status !== 0) { console.error("The web build failed."); stop(1); await new Promise(() => {}); }
-run("Web app", node, [next, production ? "start" : "dev", "-p", String(webPort), "-H", "127.0.0.1"], web);
+if (production && !built && spawnSync(node, [next, "build"], { ...web, stdio: "inherit" }).status !== 0) { console.error("The web build failed."); stop(1); await new Promise(() => {}); }
+run("Web app", node, [next, production ? "start" : "dev", "-p", String(webPort), "-H", webHost], web);
 await waitFor(webPort, "The web app");
-console.log(`\n  TrustSeal is running: ${webUrl}\n  Press Ctrl+C to stop.\n`);
+console.log(`\n  TrustSeal is running: ${webUrl}\n  ${localChain ? "Demo mode, on a local test chain." : `Live mode, on chain ${process.env.CHAIN_ID}.`} Press Ctrl+C to stop.\n`);

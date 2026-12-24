@@ -8,7 +8,7 @@ import { Gate } from "@/components/shell";
 import { Button, Empty, Loading, Notice, Pill } from "@/components/ui";
 import { api, when } from "@/lib/api";
 import { useApp, useLoad } from "@/lib/app";
-import { remember } from "@/lib/holder";
+import { remember, usable } from "@/lib/holder";
 import { useWallet } from "@/lib/use-wallet";
 
 export default function Page() { const { me } = useApp(); return <Gate ok={!!me.user} title="Someone asked to check a credential" text="Sign in to your wallet to see what they want and choose what to share."><Consent key={me.user?.id} /></Gate>; }
@@ -20,7 +20,7 @@ function Consent() {
   const [pick, setPick] = useState(""), [extra, setExtra] = useState<string[]>([]), [sent, setSent] = useState<any>(null);
   if (sent) return <div className="mx-auto max-w-md py-8 text-center" role="status"><ShieldCheck className="mx-auto mb-3 size-12 text-seal" aria-hidden /><h1 className="mb-2">Shared with {r?.verifier.name ?? "the verifier"}</h1><p className="mb-6 text-muted">{sent.result.startsWith("VALID") ? "They can see it's genuine." : `They were told: ${sent.headline}`} Their copy of your details is deleted after 24 hours.</p><Link className="link" href="/wallet">Back to my wallet</Link></div>;
   if (!r || !cards) return <div className="mx-auto max-w-lg"><Loading error={error} retry={reload} /></div>;
-  const match = cards.filter((c) => c.c.vct === r.vct), x = match.find((c) => c.recordId === pick) ?? match.find((c) => c.state === "Ready") ?? match[0];
+  const match = cards.filter((c) => c.c.vct === r.vct), x = match.find((c) => c.recordId === pick) ?? match.find((c) => usable(c.state)) ?? match[0];
   const type = config.types.find((t) => t.vct === r.vct)!;
   const has = (k: string) => !!x && k in x.c.credentialSubject;
   const need = r.claims.filter((c: any) => c.required).map((c: any) => c.name), missing = need.filter((k: string) => !has(k));
@@ -41,14 +41,14 @@ function Consent() {
           </ul><p className="mt-3 text-sm text-muted">Along with the credential&apos;s name, issuer and issue date.</p></div>
           {!!x.hidden.filter((k) => !share.includes(k)).length && <p className="rounded-lg bg-seal-soft px-3 py-2 text-sm text-seal">Stays hidden: {x.hidden.filter((k) => !share.includes(k)).map(label).join(", ")}</p>}
           {!!missing.length && <Notice tone="danger">This credential has no {missing.map(label).join(" or ")}, so it can&apos;t answer this request.</Notice>}
-          {x.state === "Pending confirmation" ? <Notice tone="brand">{x.issuer.name} hasn&apos;t published this yet. You can share it as soon as they do; this page updates by itself.</Notice> : x.state !== "Ready" && <Notice>This credential is {x.state.toLowerCase()}, and the verifier will be told so.</Notice>}
-          <Button className="w-full" disabled={!!missing.length || x.state === "Pending confirmation"} onClick={async () => {
-            const sd_jwt = await present(x.sdJwt, share.filter((k) => x.hidden.includes(k)), x.key, r.aud, r.nonce);
+          {x.state === "Pending confirmation" ? <Notice tone="brand">{x.issuer.name} hasn&apos;t published this yet. You can share it as soon as they do; this page updates by itself.</Notice> : !usable(x.state) && (x.key ? <Notice>This credential is {x.state.toLowerCase()}, and the verifier will be told so.</Notice> : <Notice>This copy came from a backup, so it can&apos;t be shared. <Link className="link" href={`/wallet/${x.recordId}`}>Ask for a new one</Link>.</Notice>)}
+          <Button className="w-full" disabled={!!missing.length || !x.key || x.state === "Pending confirmation"} onClick={async () => {
+            const sd_jwt = await present(x.sdJwt, share.filter((k) => x.hidden.includes(k)), x.key!, r.aud, r.nonce);
             const out = await api(`/presentation-requests/${id}/response`, { format: "trustseal-presentation/v1", sd_jwt, anchor: x.anchor });
             if (out.result === "UNABLE_TO_VERIFY") throw new Error("The check couldn't be completed just now. Nothing was recorded; try again in a moment.");
             await remember(config.deploymentId, me.user!.id, { at: nowSec(), verifier: r.verifier.name, purpose: r.purpose, credential: x.c.achievement.name, claims: [...share, ...always].map(label), result: out.result });
             setSent(out);
-          }}>Share</Button>
+          }}>Share {share.length + always.length} detail{share.length + always.length === 1 ? "" : "s"}</Button>
           <p className="text-center text-sm"><Link className="link" href="/wallet">Don&apos;t share</Link></p>
         </div>
       )}

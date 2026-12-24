@@ -1,0 +1,23 @@
+# Live mode with its own PostgreSQL. Fill in .env first, then: docker compose -f compose.production.yaml up --build -d
+# Put a web server with HTTPS (such as Caddy) in front of port 3000.
+name: trustseal-live
+services:
+  trustseal:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://trustseal:${POSTGRES_PASSWORD:?Add POSTGRES_PASSWORD to .env}@db:5432/trustseal
+      DEPLOYER_PRIVATE_KEY: ""
+    ports: ["127.0.0.1:3000:3000"]
+    volumes: ["live:/data"]
+    depends_on: { db: { condition: service_healthy } }
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: trustseal, POSTGRES_DB: trustseal, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}" }
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U trustseal"], interval: 5s, timeout: 3s, retries: 20 }
+volumes:
+  live:
+  postgres:

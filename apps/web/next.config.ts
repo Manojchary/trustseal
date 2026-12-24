@@ -12,7 +12,7 @@ const config: NextConfig = {
   rewrites: async () => [{ source: "/v1/:path*", destination: `${process.env.API_URL ?? "http://127.0.0.1:4000"}/v1/:path*` }],
   headers: async () => [{ source: "/:path*", headers: [
     { key: "X-Frame-Options", value: "DENY" }, { key: "X-Content-Type-Options", value: "nosniff" },
-    { key: "Referrer-Policy", value: "no-referrer" }, { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
+    { key: "Referrer-Policy", value: "no-referrer" }, { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
   ] }],
 };
 export default config;

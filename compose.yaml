@@ -1,0 +1,8 @@
+# The demo in a container: docker compose up --build
+services:
+  trustseal:
+    build: .
+    ports: ["127.0.0.1:3000:3000"]
+    volumes: ["demo:/data"]
+volumes:
+  demo:

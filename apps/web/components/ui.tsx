@@ -19,7 +19,7 @@ export function Button({ kind = "primary", small, onClick, children, disabled, c
     try { await onClick(); } catch (e) { toast(message(e), true); } finally { setBusy(false); }
   };
   return (
-    <button type={onClick ? "button" : "submit"} {...p} disabled={disabled || busy} aria-busy={busy} onClick={onClick ? click : undefined}
+    <button type={onClick ? "button" : "submit"} data-main={kind === "primary" ? "" : undefined} {...p} disabled={disabled || busy} aria-busy={busy} onClick={onClick ? click : undefined}
       className={`inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:opacity-55 ${small ? "min-h-9 px-3 text-sm" : "min-h-11 px-4"} ${styles[kind]} ${className}`}>
       {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}{children}
     </button>
@@ -31,7 +31,7 @@ export function TxButton({ prepare, done, children, success, ...p }: { prepare: 
   return <Button {...p} onClick={async () => { const { tx } = await prepare(); await sendTx(tx); await done?.(); toast(success ?? "Confirmed on-chain."); }}>{children}</Button>;
 }
 const tones: Record<string, string> = {
-  ACTIVE: "bg-seal-soft text-seal", VALID: "bg-seal-soft text-seal", Ready: "bg-seal-soft text-seal", Active: "bg-seal-soft text-seal", approved: "bg-seal-soft text-seal", Published: "bg-seal-soft text-seal",
+  ACTIVE: "bg-seal-soft text-seal", VALID: "bg-seal-soft text-seal", Ready: "bg-seal-soft text-seal", Active: "bg-seal-soft text-seal", approved: "bg-seal-soft text-seal", "Expiring soon": "bg-amber-soft text-amber", "View only here": "bg-amber-soft text-amber", "No longer valid": "bg-danger-soft text-danger", Published: "bg-seal-soft text-seal",
   SUSPENDED: "bg-amber-soft text-amber", VALID_WITH_WARNINGS: "bg-amber-soft text-amber", Suspended: "bg-amber-soft text-amber",
   REVOKED: "bg-danger-soft text-danger", INVALID: "bg-danger-soft text-danger", Revoked: "bg-danger-soft text-danger", Expired: "bg-danger-soft text-danger", Compromised: "bg-danger-soft text-danger", rejected: "bg-danger-soft text-danger",
 };
@@ -70,6 +70,10 @@ export function Notice({ tone = "amber", children }: { tone?: "amber" | "danger"
 export function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: (id: string) => ReactNode }) {
   const id = useId();
   return <div><label htmlFor={id} className="mb-1 block text-sm font-medium">{label}</label>{children(id)}{hint && !error && <p className="mt-1 text-xs text-muted">{hint}</p>}{error && <p className="mt-1 text-xs text-danger" role="alert">{error}</p>}</div>;
+}
+/** Pressing Enter in a field does what the form's main button does. */
+export function Form({ children, className }: { children: ReactNode; className?: string }) {
+  return <form noValidate className={className} onSubmit={(e) => { e.preventDefault(); e.currentTarget.querySelector<HTMLButtonElement>("[data-main]")?.click(); }}>{children}<button type="submit" hidden aria-hidden="true" tabIndex={-1} /></form>; // browsers ignore Enter in a form with several fields unless it has a submit button
 }
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);

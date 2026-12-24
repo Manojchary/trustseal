@@ -8,17 +8,19 @@ import type { FastifyInstance } from "fastify";
 import { encodeAbiParameters, encodeFunctionData, getAddress, type Hex } from "viem";
 import { z } from "zod";
 import { config, DEMO, DEMO_KEYS } from "./config";
-import { decrypt, encrypt, hashHex, token } from "./crypto";
+import { decrypt, encrypt, hashHex, lookup, token } from "./crypto";
 import { parseCsv } from "./csv";
-import { audit, one, q } from "./db";
+import { audit, one, q, tx, verifyAudit } from "./db";
 import { bad, body, need, needCouncil, needIssuer, needVerifier, notFound, Problem, session, uuidParam } from "./http";
-import { createRecord, draftErrors, issuerIdOf, listState, newKey, prepareBatch, prepareList, publishedList, signRecord, typeNames, type Draft } from "./issuing";
-import { mailEnabled, sendMail } from "./auth";
+import { createRecord, draftErrors, issuable, issuerIdOf, listState, newKey, prepareBatch, prepareList, publishedList, signRecord, typeNames, type Draft } from "./issuing";
+import { mailEnabled } from "./mail";
+import { sendInvite } from "./invites";
+import { makeReceipt, readReceipt, receiptJwk } from "./receipts";
 import { PERSONAS } from "./personas";
 import { allEvents, chain, deployment, scopesOf, sync } from "./registry";
 
 export const REASONS = ["ACCREDITATION_VERIFIED", "ACCREDITATION_LAPSED", "FRAUD_INVESTIGATION", "FRAUD_CONFIRMED", "KEY_INCIDENT", "REGULATOR_ORDER", "ISSUER_REQUEST", "ADMINISTRATIVE"] as const;
-export const STATUS_REASONS = ["ISSUED_IN_ERROR", "AWARD_WITHDRAWN", "FRAUD", "UNDER_INQUIRY", "HOLDER_REQUEST", "KEY_INCIDENT", "OTHER"] as const;
+export const STATUS_REASONS = ["ISSUED_IN_ERROR", "AWARD_WITHDRAWN", "FRAUD", "UNDER_INQUIRY", "HOLDER_REQUEST", "KEY_INCIDENT", "REPLACED", "OTHER"] as const;
 const hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/).transform((s) => s.toLowerCase() as Hex);
 const b32 = { type: "bytes32" } as const, u64 = { type: "uint64" } as const, addr = { type: "address" } as const;
 const isoDay = (v: any) => (v ? new Date(v).toISOString() : null);
@@ -29,6 +31,7 @@ async function storeReason(r: { category: string; narrative: string; sensitive?:
   await q("insert into reasons values ($1,$2) on conflict do nothing", [hash, JSON.stringify({ category: r.category, narrative: r.narrative, evidence: r.evidence ?? [], sensitive: !!r.sensitive })]);
   return hash;
 }
+const Domain = z.string().trim().toLowerCase().max(253).regex(/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/, "Enter a domain such as college.ac.in");
 const Reason = z.object({ category: z.enum(REASONS), narrative: z.string().trim().min(20, "Explain the reason in at least 20 characters").max(2000), sensitive: z.boolean().optional() });
 const trTx = (functionName: any, args: any) => ({ to: deployment.addresses.trustRegistry, data: encodeFunctionData({ abi: TrustRegistry.abi, functionName, args } as any) });
 
@@ -42,20 +45,38 @@ export async function fetchOwnList(uri: string) {
 export const runVerify = (envelope: Envelope, opts: Partial<Parameters<typeof verifyPresentation>[0]> = {}) =>
   verifyPresentation({ envelope, chain, chainId: config.chainId, anchorRegistry: deployment.addresses.anchorRegistry, fetchStatusList: fetchOwnList, ...opts });
 
+/** The same person always gets the same token for a domain, so a DNS record they added keeps working. */
+const dnsToken = (userId: string, domain: string) => lookup(`dns:${userId}:${domain}`).slice(0, 40);
+/** True once the domain's TXT record shows our token. */
+async function ownsDomain(domain: string, token: string) {
+  // Names under .example can never be registered, so only the local demo accepts them without a lookup.
+  if (DEMO && domain.endsWith(".example")) return true;
+  const find = (host: string) => resolveTxt(host).then((r) => r.some((p) => p.join("").trim() === `trustseal-verify=${token}`), () => false);
+  if (!(await find(domain))) throw new Problem(422, "txt-not-found", "We couldn't find the TXT record yet. DNS changes can take a while; try again in a few minutes.");
+  return true;
+}
+export const EnvelopeSchema = z.object({ format: z.literal("trustseal-presentation/v1"), sd_jwt: z.string().max(50_000), anchor: z.any() });
+export const issuerInfo = async (id?: string) => (id ? ((await one("select legal_name as name, domain from orgs where issuer_id=$1", [id])) ?? null) : null);
+
 export function routes(app: FastifyInstance) {
   app.get("/config", async () => ({
     chainId: config.chainId, addresses: deployment.addresses, deploymentId: deployment.deploymentId, publicUrl: config.publicUrl, explorerTx: config.explorerTx, demo: DEMO, mail: mailEnabled,
-    rpcUrl: config.rpcUrl, types: CREDENTIAL_TYPES, reasons: REASONS, statusReasons: STATUS_REASONS,
+    rpcUrl: config.publicRpcUrl, types: CREDENTIAL_TYPES, reasons: REASONS, statusReasons: STATUS_REASONS,
     personas: DEMO ? PERSONAS.map(({ email, key, ...p }) => ({ ...p, walletKey: key === undefined ? null : DEMO_KEYS[key] })) : [],
   }));
 
   // ───────── Organizations and applications ─────────
   app.post("/orgs", async (req) => {
     const s = await need(req);
-    const o = body(req, z.object({ kind: z.enum(["issuer", "verifier"]), legalName: z.string().trim().min(3).max(200), domain: z.string().trim().toLowerCase().regex(/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/, "Enter a domain such as college.ac.in").optional() }));
+    const o = body(req, z.object({ kind: z.enum(["issuer", "verifier"]), legalName: z.string().trim().min(3).max(200), domain: Domain.optional() }));
     if (o.kind === "issuer" && !o.domain) throw bad("A domain is required");
-    if (o.domain && (await one("select 1 from orgs where domain=$1", [o.domain]))) throw new Problem(409, "domain-taken", "That domain is already registered.");
-    const org = (await one("insert into orgs (kind,legal_name,domain,domain_token,issuer_id) values ($1,$2,$3,$4,$5) returning *", [o.kind, o.legalName, o.domain ?? null, token(), o.kind === "issuer" ? issuerIdOf(o.domain!) : null]))!;
+    if (await one("select 1 from orgs o join memberships m on m.org_id=o.id where m.user_id=$1 and o.kind=$2", [s.userId, o.kind])) throw new Problem(409, "already-registered", "You already belong to an organization of this kind.");
+    if (o.kind === "issuer") {
+      if (await one("select 1 from orgs where domain=$1 and kind='issuer' and domain_verified_at is not null", [o.domain])) throw new Problem(409, "domain-taken", "That domain is already registered.");
+      // Someone who never proved they own the domain can't keep the real owner out.
+      await q("delete from orgs where domain=$1 and kind='issuer' and domain_verified_at is null", [o.domain]);
+    }
+    const org = (await one("insert into orgs (kind,legal_name,domain,domain_token,issuer_id) values ($1,$2,$3,$4,$5) returning *", [o.kind, o.legalName, o.domain ?? null, o.domain ? dnsToken(s.userId, o.domain) : null, o.kind === "issuer" ? issuerIdOf(o.domain!) : null]))!;
     await q("insert into memberships values ($1,$2,$3)", [s.userId, org.id, o.kind === "issuer" ? "issuer_admin" : "verifier"]);
     await audit(s.userId, "org.created", org.id, { kind: o.kind });
     return { id: org.id, issuerId: org.issuer_id };
@@ -67,20 +88,46 @@ export function routes(app: FastifyInstance) {
   });
   app.post("/issuers/:issuerId/domain/verify", async (req) => {
     const { org, s } = await needIssuer(req, true);
-    // Names under .example can never be registered, so only the local demo accepts them without a lookup.
-    const demoDomain = DEMO && org.domain.endsWith(".example");
-    const found = demoDomain || (await resolveTxt(org.domain).then((r) => r.some((p) => p.join("") === `trustseal-verify=${org.domain_token}`), () => false));
-    if (!found) throw new Problem(422, "txt-not-found", "We couldn't find the TXT record yet. DNS changes can take a while; try again in a few minutes.");
+    if (org.domain_verified_at) return { ok: true };
+    await ownsDomain(org.domain, org.domain_token);
     await q("update orgs set domain_verified_at=now() where id=$1", [org.id]);
-    await audit(s.userId, "org.domain_verified", org.id, { demo: demoDomain });
-    return { ok: true, demoDomain };
+    await audit(s.userId, "org.domain_verified", org.id);
+    return { ok: true };
+  });
+  app.get("/verifier/org", async (req) => { const { org } = await needVerifier(req); return { name: org.legal_name, verified: org.verified, domain: org.domain, txtRecord: org.domain_token ? `trustseal-verify=${org.domain_token}` : null }; });
+  app.post("/verifier/domain", async (req) => {
+    const { s, org } = await needVerifier(req);
+    const { domain } = body(req, z.object({ domain: Domain }));
+    if (org.verified) throw bad("Your organization is already confirmed.");
+    await q("update orgs set domain=$2, domain_token=$3, domain_verified_at=null where id=$1", [org.id, domain, dnsToken(s.userId, domain)]);
+    return { ok: true };
+  });
+  app.post("/verifier/domain/check", async (req) => {
+    const { s, org } = await needVerifier(req);
+    if (!org.domain) throw bad("Enter your domain first");
+    await ownsDomain(org.domain, org.domain_token);
+    if (!(await one("update orgs set domain_verified_at=now(), verified=true where id=$1 and not exists (select 1 from orgs o where o.domain=$2 and o.kind='verifier' and o.domain_verified_at is not null and o.id<>$1) returning id", [org.id, org.domain]))) throw new Problem(409, "domain-taken", "Another verifier has already confirmed that domain.");
+    await audit(s.userId, "org.domain_verified", org.id);
+    return { ok: true };
+  });
+  app.get("/issuers/:issuerId/members", async (req) => {
+    const { org, s } = await needIssuer(req, true);
+    return (await q("select u.id, u.email_ct, u.display_name, m.role from memberships m join users u on u.id=m.user_id where m.org_id=$1 order by m.role, u.created_at", [org.id])).map((u) => ({ id: u.id, email: decrypt<string>(u.email_ct), name: u.display_name, role: u.role, you: u.id === s.userId }));
+  });
+  app.post("/issuers/:issuerId/members/:id/remove", async (req) => {
+    const { org, s } = await needIssuer(req, true);
+    const id = uuidParam(req);
+    if (id === s.userId) throw bad("You can't remove yourself. Ask another admin to do it.");
+    if (!(await one("delete from memberships where user_id=$1 and org_id=$2 returning user_id", [id, org.id]))) throw notFound("That person");
+    await audit(s.userId, "org.member_removed", id);
+    return { ok: true };
   });
   app.post("/issuers/:issuerId/members", async (req) => {
     const { org, s } = await needIssuer(req, true);
     const { email, role } = body(req, z.object({ email: z.email(), role: z.enum(["issuer_staff", "issuer_admin"]) }));
     const { userFor } = await import("./auth");
     const u = await userFor(email);
-    await q("insert into memberships values ($1,$2,$3) on conflict do nothing", [u.id, org.id, role]);
+    await tx(async (t) => { await t("delete from memberships where user_id=$1 and org_id=$2 and $1<>$3", [u.id, org.id, s.userId]); await t("insert into memberships values ($1,$2,$3) on conflict do nothing", [u.id, org.id, role]); });
     await audit(s.userId, "org.member_added", u.id, { role });
     return { ok: true };
   });
@@ -122,7 +169,11 @@ export function routes(app: FastifyInstance) {
         const t = CREDENTIAL_TYPES.find((c) => c.schemaId === `0x${p.data.slice(66)}`)?.title ?? "type";
         return p.action === "ADD_SCOPE" ? `Let ${who} issue: ${t}` : `Stop ${who} issuing: ${t}`;
       }
-      return `${{ SUSPEND_ISSUER: "Suspend", REINSTATE_ISSUER: "Reinstate", REVOKE_ISSUER: "Revoke", COMPROMISE_KEY: "Record a key compromise for", ROTATE_ADMIN: "Change the admin wallet of" }[p.action as string]} ${who}`;
+      const at = (n: string) => new Date(Number(BigInt(`0x${n}`)) * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Kolkata" });
+      if (p.action === "REVOKE_ISSUER") return `Revoke ${who}, effective from ${at(p.data.slice(66))} IST`;
+      if (p.action === "COMPROMISE_KEY") return `Record a key compromise for ${who}: key ${`0x${p.data.slice(66, 130)}`.slice(0, 12)}…, compromised since ${at(p.data.slice(130))} IST`;
+      if (p.action === "ROTATE_ADMIN") return `Change the admin wallet of ${who} to ${getAddress(`0x${p.data.slice(-40)}`)}`;
+      return `${{ SUSPEND_ISSUER: "Suspend", REINSTATE_ISSUER: "Reinstate" }[p.action as string]} ${who}`;
     } catch { return p.action.replaceAll("_", " ").toLowerCase(); }
   };
   app.get("/council/queue", async (req) => {
@@ -216,7 +267,7 @@ export function routes(app: FastifyInstance) {
       Promise.all([listState(issuerId, "revocation"), listState(issuerId, "suspension")]),
       one("select count(*) filter (where state='invited')::int as invited, count(*) filter (where state='signed')::int as signed, count(*) filter (where state='anchored')::int as anchored, count(*) filter (where revoked)::int as revoked from credentials where issuer_id=$1", [issuerId]),
       q("select * from templates where issuer_id=$1 and not archived order by created_at", [issuerId]),
-      q("select c.id,c.reference,c.holder_hint,c.state,c.revoked,c.suspended,c.status_reason,c.key_id,c.signed_at,c.created_at,c.claim_expires,t.name as template,b.chain_batch_id,b.anchored_at from credentials c join templates t on t.id=c.template_id left join batches b on b.id=c.batch_id where c.issuer_id=$1 and ($2='' or c.reference ilike '%'||$2||'%') order by c.created_at desc limit 200", [issuerId, String((req.query as any).q ?? "").replace(/[%_\\]/g, "\\$&")]),
+      q("select c.id,c.reference,c.holder_hint,c.state,c.revoked,c.suspended,c.status_reason,c.key_id,c.signed_at,c.created_at,c.claim_expires,c.mail_state,t.name as template,b.chain_batch_id,b.anchored_at from credentials c join templates t on t.id=c.template_id left join batches b on b.id=c.batch_id where c.issuer_id=$1 and ($2='' or c.reference ilike '%'||$2||'%') order by c.created_at desc limit 200", [issuerId, String((req.query as any).q ?? "").replace(/[%_\\]/g, "\\$&")]),
       q("select chain_batch_id,root,key_id,tx_hash,anchored_at,jsonb_array_length(records) as count from batches where issuer_id=$1 and chain_batch_id is not null order by chain_batch_id desc", [issuerId]),
     ]);
     return { ...iss, name: org.legal_name, domain: org.domain, role: org.role, scopes, keys: keys.map((k) => ({ ...k, held: held.some((h) => h.key_id === k.keyId), frozen: held.some((h) => h.key_id === k.keyId && h.frozen) })), lists, counts, templates, records, batches };
@@ -240,34 +291,26 @@ export function routes(app: FastifyInstance) {
     await audit(s.userId, "template.archived", id);
     return { ok: true };
   });
-  async function issuable(req: any) {
-    const ctx = await needIssuer(req);
-    const t = await one("select * from templates where id=$1 and issuer_id=$2 and not archived", [uuidParam(req), ctx.issuerId]);
-    if (!t) throw notFound("That template");
-    if ((await chain.getIssuer(ctx.issuerId)).status !== "ACTIVE") throw new Problem(409, "issuer-not-active", "Issuing is paused because this issuer isn't active.");
-    if (!(await scopesOf(ctx.issuerId)).includes(typeByVct(t.vct)!.name)) throw new Problem(403, "schema-out-of-scope", "Not authorized for this type.");
-    return { ...ctx, t };
-  }
   async function issue(ctx: Awaited<ReturnType<typeof issuable>>, d: Draft) {
     const r = await createRecord(ctx.issuerId, ctx.t, d);
-    const sent = await sendMail(d.email, `${ctx.name} has issued you a credential`, `Open this link to add it to your TrustSeal wallet. It expires in 7 days.\n\n${r.claimUrl}`).catch(() => false);
-    await audit(ctx.s.userId, "credential.invited", r.id, { template: ctx.t.id, emailed: sent });
-    return { id: r.id, reference: d.reference, ...(sent ? {} : { claimUrl: r.claimUrl }) };
+    const mail = await sendInvite(r, d.email, ctx.name);
+    await audit(ctx.s.userId, "credential.invited", r.id, { template: ctx.t.id, emailed: !mail.claimUrl });
+    return { id: r.id, reference: d.reference, ...mail };
   }
   app.post("/issuers/:issuerId/templates/:id/credentials", async (req) => {
-    const ctx = await issuable(req);
+    const ctx = await issuable(req, uuidParam(req));
     const d = body(req, z.object({ email: z.string(), reference: z.string(), claims: z.record(z.string(), z.string()) }));
     const errors = draftErrors(ctx.t.vct, d);
     if (errors.length) throw bad(errors.join(". "));
     return issue(ctx, d);
   });
   app.post("/issuers/:issuerId/templates/:id/csv", { bodyLimit: 3 * 1024 * 1024 }, async (req) => {
-    const ctx = await issuable(req);
+    const ctx = await issuable(req, uuidParam(req));
     const { csv } = body(req, z.object({ csv: z.string().min(1) }));
     const [head, ...rows] = parseCsv(csv);
-    const keys = typeByVct(ctx.t.vct)!.claims.map((c) => c.key);
+    const claims = typeByVct(ctx.t.vct)!.claims, keys = claims.map((c) => c.key);
     const header = (head ?? []).map((h) => h.trim());
-    const missing = ["email", "reference", ...keys].filter((k) => !header.includes(k));
+    const missing = ["email", "reference", ...claims.filter((c) => c.required).map((c) => c.key)].filter((k) => !header.includes(k));
     if (missing.length) throw bad(`The header row is missing: ${missing.join(", ")}`);
     if (rows.length > 500) throw bad("A file can have up to 500 rows");
     if (!rows.length) throw bad("The file has no rows");
@@ -282,12 +325,13 @@ export function routes(app: FastifyInstance) {
     return { issued, errors };
   });
   app.post("/issuers/:issuerId/credentials/:id/resend", async (req) => {
-    const { issuerId, s } = await needIssuer(req);
+    const { issuerId, s, name } = await needIssuer(req);
     const t = token();
-    const r = await one("update credentials set claim_hash=$3, claim_expires=now()+interval '7 days' where id=$1 and issuer_id=$2 and state='invited' returning id", [uuidParam(req), issuerId, hashHex(t)]);
-    if (!r) throw notFound("That invite");
+    const r = await one("update credentials set claim_hash=$3, claim_expires=now()+interval '7 days' where id=$1 and issuer_id=$2 and state='invited' and claims_ct is not null returning id, email_ct", [uuidParam(req), issuerId, hashHex(t)]);
+    if (!r) throw bad("This invite can't be renewed. It was claimed, or its details have been erased. Issue the credential again.");
     await audit(s.userId, "credential.reinvited", r.id);
-    return { claimUrl: `${config.publicUrl}/claim/${t}` };
+    const claimUrl = `${config.publicUrl}/claim/${t}`;
+    return r.email_ct ? sendInvite({ id: r.id, claimUrl }, decrypt<string>(r.email_ct), name) : { claimUrl };
   });
   app.post("/issuers/:issuerId/batches/prepare", async (req) => {
     const { issuerId, s } = await needIssuer(req, true);
@@ -331,15 +375,18 @@ export function routes(app: FastifyInstance) {
   });
   app.get("/issuers/:issuerId/audit", async (req) => {
     const { org, issuerId } = await needIssuer(req, true);
-    return q("select id, at, action, target, meta, row_hash from audit_log where target=$2 or actor in (select user_id::text from memberships where org_id=$1) order by id desc limit 100", [org.id, issuerId]);
+    const [entries, chainState] = await Promise.all([
+      q("select id, at, action, target, row_hash, request_id from audit_log where target=$2 or actor in (select user_id::text from memberships where org_id=$1) order by id desc limit 100", [org.id, issuerId]), verifyAudit()]);
+    return { entries, intact: chainState.ok };
   });
 
   // ───────── Holder ─────────
   const claimRow = async (t: string) => {
     const c = await one("select c.*, t.name as template, t.vct, t.achievement, t.field, t.disclosable, t.validity_days, o.legal_name, o.domain from credentials c join templates t on t.id=c.template_id join orgs o on o.issuer_id=c.issuer_id where c.claim_hash=$1", [hashHex(t)]);
     if (!c) throw notFound("That invite");
-    if (c.state !== "invited") throw new Problem(409, "already-claimed", "This credential has already been claimed.");
-    if (new Date(c.claim_expires) < new Date()) throw new Problem(410, "invite-expired", `This invite expired. Ask ${c.legal_name} to resend.`);
+    if (c.state !== "invited" && !c.delivery_ct) throw new Problem(409, "already-claimed", "This credential has already been claimed.");
+    if (c.state === "invited" && !c.claims_ct) throw new Problem(410, "invite-expired", `This invite expired. Ask ${c.legal_name} to issue it again.`);
+    if (c.state === "invited" && new Date(c.claim_expires) < new Date()) throw new Problem(410, "invite-expired", `This invite expired. Ask ${c.legal_name} to resend.`);
     return c;
   };
   app.get("/claims/:token", async (req) => {
@@ -349,7 +396,7 @@ export function routes(app: FastifyInstance) {
   });
   const ownClaim = async (req: any) => {
     const s = await need(req), c = await claimRow(req.params.token);
-    if (s.emailHmac !== c.holder_hmac) throw new Problem(403, "email-mismatch", "Sign in with the email this was sent to.");
+    if (s.emailHmac !== c.holder_hmac || (c.holder_user && c.holder_user !== s.userId)) throw new Problem(403, "email-mismatch", "Sign in with the email this was sent to.");
     return { s, c };
   };
   app.post("/claims/:token/accept", async (req) => {
@@ -367,22 +414,41 @@ export function routes(app: FastifyInstance) {
       jwk = j.header.jwk;
       if (j.header.alg !== "ES256" || j.header.typ !== "trustseal-pop+jwt" || !c.binding_nonce || j.payload.nonce !== c.binding_nonce || j.payload.aud !== config.publicUrl || jwk.d || !(await verifyEs256(jwk, j.input, j.signature))) throw 0;
     } catch { throw bad("We couldn't confirm your wallet's key. Try again."); }
-    const sdJwt = await signRecord(c, c, jwk, s.userId);
-    await audit(s.userId, "credential.claimed", c.id);
+    let sdJwt: string;
+    if (c.state === "invited") {
+      sdJwt = await signRecord(c, c, jwk, s.userId);
+      await audit(s.userId, "credential.claimed", c.id);
+    } else {
+      // Already signed, but the browser never confirmed it arrived. Only the key it was signed for can fetch it again.
+      if (c.holder_key !== `${jwk.x}.${jwk.y}`) throw new Problem(409, "already-claimed", "This credential has already been claimed on another device.");
+      sdJwt = decrypt<string>(c.delivery_ct);
+    }
     return { recordId: c.id, sdJwt, issuer: { name: c.legal_name, domain: c.domain }, template: c.template };
+  });
+  app.post("/claims/:token/received", async (req) => {
+    const s = await need(req);
+    await q("update credentials set delivery_ct=null, binding_nonce=null where claim_hash=$1 and holder_user=$2", [hashHex((req.params as any).token), s.userId]);
+    return { ok: true };
   });
   app.get("/wallet/credentials", async (req) => {
     const s = await need(req);
     await sync();
-    const rows = await q("select c.*, b.chain_batch_id, b.anchored_at from credentials c left join batches b on b.id=c.batch_id where c.holder_user=$1", [s.userId]);
+    const rows = await q("select c.*, b.chain_batch_id, b.anchored_at, x.state as reissue from credentials c left join batches b on b.id=c.batch_id left join reissues x on x.credential_id=c.id where c.holder_user=$1", [s.userId]);
     const lists = new Map<string, Promise<Set<number>>>();
     const live = (issuerId: Hex, p: Purpose) => {
       const k = issuerId + p;
       if (!lists.has(k)) lists.set(k, publishedList(issuerId, p).then((l) => new Set(l?.members ?? [])));
       return lists.get(k)!;
     };
+    /** Why a credential no longer verifies even though it was never revoked itself. */
+    const ended = async (r: any) => {
+      if (r.state !== "anchored") return null;
+      const at = Math.floor(+new Date(r.anchored_at) / 1000);
+      const [iss, key] = await Promise.all([chain.getIssuer(r.issuer_id), chain.getKey(r.issuer_id, r.key_id)]);
+      return key.compromisedAt && at >= key.compromisedAt ? "key" : iss.status === "REVOKED" && at >= iss.revokedEffectiveFrom ? "issuer" : null;
+    };
     return Promise.all(rows.map(async (r) => ({
-      recordId: r.id, state: r.state, anchoredAt: isoDay(r.anchored_at), reason: r.status_reason, changedAt: isoDay(r.status_changed_at),
+      reissue: r.reissue, ended: await ended(r), recordId: r.id, state: r.state, anchoredAt: isoDay(r.anchored_at), reason: r.status_reason, changedAt: isoDay(r.status_changed_at),
       revoked: (await live(r.issuer_id, "revocation")).has(r.status_index), suspended: (await live(r.issuer_id, "suspension")).has(r.status_index),
       issuerStatus: (await chain.getIssuer(r.issuer_id)).status,
       anchor: r.state === "anchored" ? { chainId: config.chainId, anchorRegistry: deployment.addresses.anchorRegistry, batchId: Number(r.chain_batch_id), leafSalt: r.leaf_salt, proof: r.proof } : null,
@@ -407,12 +473,12 @@ export function routes(app: FastifyInstance) {
     if (new Date(r.expires_at) < new Date()) throw new Problem(410, "request-expired", "This request expired. Ask the verifier for a new QR.");
     return { id: r.id, verifier: { name: r.legal_name, verified: r.verified }, vct: r.vct, claims: r.claims, purpose: r.purpose, nonce: r.nonce, aud: audOf(r.id), expiresAt: r.expires_at };
   });
-  const EnvelopeSchema = z.object({ format: z.literal("trustseal-presentation/v1"), sd_jwt: z.string().max(50_000), anchor: z.any() });
   app.post("/presentation-requests/:id/response", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
     const envelope = body(req, EnvelopeSchema) as Envelope;
     const r = await one("update requests set state='responded' where id=$1 and state='open' and expires_at>now() returning *", [uuidParam(req)]);
     if (!r) throw new Problem(409, "request-already-used", "This request has expired or was already answered.");
-    const outcome = await runVerify(envelope, { expected: { nonce: r.nonce, aud: audOf(r.id) }, vct: r.vct, requiredClaims: r.claims.filter((c: any) => c.required).map((c: any) => c.name) });
+    const outcome = await runVerify(envelope, { expected: { nonce: r.nonce, aud: audOf(r.id) }, vct: r.vct, requiredClaims: r.claims.filter((c: any) => c.required).map((c: any) => c.name) })
+      .catch(async (e) => { await q("update requests set state='open' where id=$1", [r.id]); throw e; });
     // An outage isn't an answer: reopen the request so the holder can try again.
     if (outcome.result === "UNABLE_TO_VERIFY") await q("update requests set state='open' where id=$1", [r.id]);
     else {
@@ -422,7 +488,6 @@ export function routes(app: FastifyInstance) {
     }
     return { result: outcome.result, headline: outcome.headline };
   });
-  const issuerInfo = async (id?: string) => (id ? ((await one("select legal_name as name, domain from orgs where issuer_id=$1", [id])) ?? null) : null);
   app.get("/presentation-requests/:id/result", async (req) => {
     const { org } = await needVerifier(req);
     const r = await one("select r.*, x.outcome, x.private_ct, x.delete_after, x.disclosed_names from requests r left join results x on x.request_id=r.id where r.id=$1 and r.org_id=$2", [uuidParam(req), org.id]);
@@ -431,6 +496,17 @@ export function routes(app: FastifyInstance) {
     if (!r.outcome) return { ...base, state: "waiting" };
     const priv = r.private_ct ? decrypt<{ disclosed: object; envelope: Envelope }>(r.private_ct) : null;
     return { ...base, state: "done", outcome: { ...r.outcome, disclosed: priv?.disclosed ?? {} }, envelope: priv?.envelope ?? null, expected: { nonce: r.nonce, aud: audOf(r.id) }, purged: !priv, deleteAfter: r.delete_after, issuer: await issuerInfo(r.outcome.issuerId) };
+  });
+  app.get("/presentation-requests/:id/receipt", async (req) => {
+    const { org } = await needVerifier(req);
+    if (!(await one("select 1 from requests r join results x on x.request_id=r.id where r.id=$1 and r.org_id=$2", [uuidParam(req), org.id]))) throw notFound("That receipt");
+    return makeReceipt(uuidParam(req));
+  });
+  app.get("/receipt-key", receiptJwk);
+  app.post("/receipts/verify", async (req) => {
+    const r = await readReceipt(body(req, z.object({ receipt: z.string().max(20_000) })).receipt);
+    if (!r) throw bad("This receipt wasn't issued by this TrustSeal server, or it was changed.");
+    return r;
   });
   app.get("/verifier/history", async (req) => {
     const { org } = await needVerifier(req);

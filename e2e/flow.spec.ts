@@ -24,7 +24,7 @@ test("issue, claim, publish, share a chosen part, verify", async () => {
   const url = await request(acme);
   await sneha.goto(url);
   await expect(sneha.getByText("Stays hidden: Date of birth, Enrolment number, CGPA")).toBeVisible();
-  await button(sneha, "Share");
+  await button(sneha, /^Share \d/);
   await expect(sneha.getByText("They can see it's genuine.", { exact: false })).toBeVisible();
 
   await expect(acme.locator('[data-result="VALID"]').first()).toBeVisible();

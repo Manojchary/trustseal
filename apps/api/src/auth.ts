@@ -1,7 +1,6 @@
 import { randomInt } from "node:crypto";
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
 import type { FastifyInstance } from "fastify";
-import nodemailer from "nodemailer";
 import { getAddress, verifyMessage, type Hex } from "viem";
 import { createSiweMessage } from "viem/siwe";
 import { z } from "zod";
@@ -9,17 +8,10 @@ import { config, DEMO } from "./config";
 import { decrypt, encrypt, hashHex, lookup, safeEqual, token } from "./crypto";
 import { audit, one, q } from "./db";
 import { bad, body, endSession, need, needDemo, Problem, session, startSession } from "./http";
+import { canMail, sendNow } from "./mail";
 import { chain } from "./registry";
 import { PERSONAS } from "./personas";
 
-const mailer = config.smtpUrl ? nodemailer.createTransport(config.smtpUrl) : null;
-export const mailEnabled = !!mailer;
-/** Returns false when there's no mail server, so the caller can show the link on screen instead. */
-export async function sendMail(to: string, subject: string, text: string) {
-  if (!mailer) return false;
-  await mailer.sendMail({ from: config.mailFrom, to, subject, text });
-  return true;
-}
 const Email = z.object({ email: z.email().max(254) });
 const rpID = new URL(config.publicUrl).hostname;
 
@@ -29,21 +21,36 @@ export async function userFor(email: string, displayName?: string) {
 }
 
 export function authRoutes(app: FastifyInstance) {
-  const slow = { config: { rateLimit: { max: DEMO ? 200 : 5, timeWindow: "15 minutes" } } };
+  // Generous per address, because a whole campus can share one. The per-mailbox limit below is the strict one.
+  const slow = { config: { rateLimit: { max: DEMO ? 200 : 40, timeWindow: "15 minutes" } } };
 
   app.post("/auth/otp/request", slow, async (req) => {
     const { email } = body(req, Email);
+    const onScreen = DEMO && !canMail(email);
+    if (!DEMO && !canMail(email)) throw bad("That address can't receive email.");
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-    await q("insert into otps values ($1,$2,now()+interval '10 minutes',0) on conflict (email_hmac) do update set code_hash=excluded.code_hash, expires_at=excluded.expires_at, attempts=0", [lookup(email), hashHex(lookup(email) + code)]);
-    if (await sendMail(email, "Your TrustSeal sign-in code", `Your code is ${code}. It expires in 10 minutes.`)) return { sent: true };
-    if (!DEMO) throw new Problem(503, "mail-unavailable", "Email isn't set up on this server.");
-    return { sent: false, demoCode: code };
+    // At most one code every 30 seconds and six an hour for each mailbox.
+    const ok = await one(
+      `insert into otps (email_hmac,code_hash,expires_at,attempts,sent_at,window_start,sends) values ($1,$2,now()+interval '10 minutes',0,now(),now(),1)
+       on conflict (email_hmac) do update set code_hash=excluded.code_hash, expires_at=excluded.expires_at, attempts=0, sent_at=now(),
+         sends=case when otps.window_start<now()-interval '1 hour' then 1 else otps.sends+1 end, window_start=case when otps.window_start<now()-interval '1 hour' then now() else otps.window_start end
+       where $3 or (otps.sent_at<now()-interval '30 seconds' and (otps.sends<6 or otps.window_start<now()-interval '1 hour')) returning sends`,
+      [lookup(email), hashHex(lookup(email) + code), onScreen]);
+    if (!ok) throw new Problem(429, "too-many-codes", "We've just sent a code to that address. Check your inbox and spam folder, or wait a little before asking again.");
+    if (onScreen) return { sent: false, demoCode: code };
+    try { await sendNow({ to: email, subject: `${code} is your TrustSeal code`, text: `Your sign-in code is ${code}. It works for 10 minutes.\n\nIf you didn't ask for it, you can ignore this email.` }); }
+    catch (e: any) {
+      req.log.error({ mail: "sign-in code failed", code: e?.code, response: e?.responseCode });
+      await q("update otps set expires_at=now(), sent_at=now()-interval '1 minute' where email_hmac=$1", [lookup(email)]);
+      throw new Problem(503, "mail-failed", "We couldn't send the email. Check the address, or try again in a few minutes.");
+    }
+    return { sent: true };
   });
   app.post("/auth/otp/verify", async (req, reply) => {
     const { email, code } = body(req, Email.extend({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code") }));
     const row = await one("update otps set attempts=attempts+1 where email_hmac=$1 and expires_at>now() and attempts<5 returning *", [lookup(email)]);
     if (!row || !safeEqual(row.code_hash, hashHex(lookup(email) + code))) throw new Problem(401, "code-invalid", "That code is wrong or has expired.");
-    await q("delete from otps where email_hmac=$1", [lookup(email)]);
+    await q("update otps set expires_at=now(), code_hash='' where email_hmac=$1", [lookup(email)]); // the row stays, so the hourly limit does too
     const user = await userFor(email);
     await startSession(reply, user.id);
     await audit(user.id, "auth.signed_in", null, { method: "email-code" });

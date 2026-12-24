@@ -6,8 +6,8 @@ import { keccak256, stringToBytes, type Hex } from "viem";
 import { config } from "./config";
 import { decrypt, encrypt, hashHex, lookup, token } from "./crypto";
 import { one, q, tx, type Row } from "./db";
-import { bad, Problem } from "./http";
-import { activeKeys, chain } from "./registry";
+import { bad, needIssuer, notFound, Problem } from "./http";
+import { activeKeys, chain, scopesOf } from "./registry";
 
 export const issuerIdOf = (domain: string): Hex => keccak256(stringToBytes(domain.toLowerCase()));
 export const listUri = (issuerId: string, p: Purpose) => `${config.publicUrl}/v1/status/${issuerId}/${p}/1`;
@@ -22,6 +22,15 @@ export async function newKey(issuerId: Hex) {
 }
 const privateKey = (row: Row) => importPrivate(decrypt<Jwk>(row.private_ct));
 
+/** Everything that must hold before an issuer may issue from a template. */
+export async function issuable(req: any, templateId: string, archivedToo = false) {
+  const ctx = await needIssuer(req);
+  const t = await one("select * from templates where id=$1 and issuer_id=$2 and (not archived or $3)", [templateId, ctx.issuerId, archivedToo]);
+  if (!t) throw notFound("That template");
+  if ((await chain.getIssuer(ctx.issuerId)).status !== "ACTIVE") throw new Problem(409, "issuer-not-active", "Issuing is paused because this issuer isn't active.");
+  if (!(await scopesOf(ctx.issuerId)).includes(typeByVct(t.vct)!.name)) throw new Problem(403, "schema-out-of-scope", "Not authorized for this type.");
+  return { ...ctx, t };
+}
 export type Draft = { email: string; reference: string; claims: Record<string, string> };
 export function draftErrors(vct: string, d: Draft): string[] {
   const errors = typeByVct(vct)!.claims.map((c) => claimError(c, d.claims[c.key])).filter((e): e is string => !!e);
@@ -43,8 +52,8 @@ export async function createRecord(issuerId: Hex, template: Row, d: Draft) {
     const next = (await t("select coalesce(max(status_index),-1)+1 as i from credentials where issuer_id=$1", [issuerId]))[0].i;
     if (next >= LIST_SIZE) throw new Problem(409, "list-full", "This issuer's status list is full.");
     return (await t(
-      "insert into credentials (issuer_id,template_id,reference,holder_hmac,holder_hint,claims_ct,status_index,claim_hash,claim_expires) values ($1,$2,$3,$4,$5,$6,$7,$8,now()+interval '7 days') returning id",
-      [issuerId, template.id, d.reference.trim(), lookup(d.email), `${user[0]}***@${host}`, encrypt(claims), next, hashHex(claimToken)]))[0];
+      "insert into credentials (issuer_id,template_id,reference,holder_hmac,holder_hint,claims_ct,email_ct,status_index,claim_hash,claim_expires) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '7 days') returning id",
+      [issuerId, template.id, d.reference.trim(), lookup(d.email), `${user[0]}***@${host}`, encrypt(claims), encrypt(d.email.trim()), next, hashHex(claimToken)]))[0];
   });
   return { id: row.id as string, claimUrl: `${config.publicUrl}/claim/${claimToken}` };
 }
@@ -69,8 +78,8 @@ export async function signRecord(rec: Row, template: Row, holderJwk: Jwk, holder
   }, template.disclosable, makeKid(issuerId, keys[0].key_id), await privateKey(keys[0]));
   const salt = randomToken(16);
   const done = await one(
-    "update credentials set state='signed', claims_ct=null, key_id=$2, holder_user=$3, leaf=$4, leaf_salt=$5, signed_at=now(), binding_nonce=null where id=$1 and state='invited' returning id",
-    [rec.id, keys[0].key_id, holderUser, await leafOf(issuerJwtOf(jwt), salt), salt]);
+    "update credentials set state='signed', claims_ct=null, email_ct=null, delivery_ct=$6, holder_key=$7, key_id=$2, holder_user=$3, leaf=$4, leaf_salt=$5, signed_at=now(), binding_nonce=null where id=$1 and state='invited' returning id",
+    [rec.id, keys[0].key_id, holderUser, await leafOf(issuerJwtOf(jwt), salt), salt, encrypt(jwt), `${holderJwk.x}.${holderJwk.y}`]);
   if (!done) throw new Problem(409, "already-claimed", "This credential has already been claimed.");
   return jwt;
 }

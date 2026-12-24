@@ -39,6 +39,8 @@ export type VerifyInput = {
   vct?: string;
   requiredClaims?: string[];
   now?: number;
+  /** When the presentation was received, if that isn't now (share links are opened later). */
+  presentedAt?: number;
 };
 
 export const KB_MAX_SKEW = 300;
@@ -52,6 +54,24 @@ function collectDigests(node: unknown, out: string[]) {
       else if (k === "..." && typeof v === "string") out.push(v);
       else collectDigests(v, out);
     }
+}
+
+/** Decode a credential, refusing anything the issuer didn't sign: every disclosure must match exactly one digest. */
+export async function openCredential(sdJwt: string) {
+  if (typeof sdJwt !== "string" || sdJwt.length > 50_000) throw new Error("Malformed credential");
+  const jwt = issuerJwtOf(sdJwt);
+  const { header, payload: raw } = decodeJwt(jwt);
+  if (header.alg !== "ES256" || header.typ !== "dc+sd-jwt" || (raw._sd_alg ?? "sha-256") !== "sha-256") throw new Error("Unsupported credential");
+  const { disclosures } = await decodeSdJwt(sdJwt, hasher as any);
+  const parts = sdJwt.split("~").slice(1, -1);
+  const digests: string[] = [];
+  collectDigests(raw, digests);
+  for (const d of parts) collectDigests(JSON.parse(new TextDecoder().decode(b64u.decode(d))), digests);
+  if (new Set(digests).size !== digests.length || new Set(parts).size !== parts.length) throw new Error("Repeated detail");
+  for (const d of parts) if (!digests.includes(b64u.encode(await sha256(d)))) throw new Error("Unsigned detail");
+  const payload = await getClaims<CredentialPayload>(raw, disclosures, hasher as any);
+  if (!payload.cnf?.jwk || !payload.vct || !payload.credentialSubject || !payload.achievement) throw new Error("Incomplete credential");
+  return { jwt, header, payload };
 }
 
 /**
@@ -82,21 +102,8 @@ export async function verifyPresentation(input: VerifyInput): Promise<Verificati
   // 1 · Structure: every disclosure must match exactly one digest that the issuer signed.
   let payload: CredentialPayload, jwt: string, header: Record<string, any>;
   try {
-    const sdJwt = input.envelope.sd_jwt;
-    if (input.envelope.format !== "trustseal-presentation/v1" || typeof sdJwt !== "string" || sdJwt.length > 50_000) throw 0;
-    jwt = issuerJwtOf(sdJwt);
-    const raw = decodeJwt(jwt);
-    header = raw.header;
-    if (header.alg !== "ES256" || header.typ !== "dc+sd-jwt" || (raw.payload._sd_alg ?? "sha-256") !== "sha-256") throw 0;
-    const { disclosures } = await decodeSdJwt(sdJwt, hasher as any);
-    const parts = sdJwt.split("~").slice(1, -1);
-    const digests: string[] = [];
-    collectDigests(raw.payload, digests);
-    for (const d of parts) collectDigests(JSON.parse(new TextDecoder().decode(b64u.decode(d))), digests);
-    if (new Set(digests).size !== digests.length || new Set(parts).size !== parts.length) throw 0;
-    for (const d of parts) if (!digests.includes(b64u.encode(await sha256(d)))) throw 0;
-    payload = await getClaims<CredentialPayload>(raw.payload, disclosures, hasher as any);
-    if (!payload.cnf?.jwk || !payload.vct || !payload.credentialSubject || !payload.achievement) throw 0;
+    if (input.envelope.format !== "trustseal-presentation/v1") throw 0;
+    ({ jwt, header, payload } = await openCredential(input.envelope.sd_jwt));
     set("structure", "pass", "The credential is well formed and every shared detail matches what the issuer signed.");
   } catch {
     set("structure", "fail", "The credential data is malformed or was altered.");
@@ -137,7 +144,7 @@ export async function verifyPresentation(input: VerifyInput): Promise<Verificati
       if (!input.expected) return set("holder_binding", "warn", "One-off check: this can't confirm the presenter is the holder.");
       if (kb.payload.nonce !== input.expected.nonce || kb.payload.aud !== input.expected.aud)
         return fail("This presentation wasn't made for this request (possible replay).");
-      if (typeof kb.payload.iat !== "number" || Math.abs(now - kb.payload.iat) > KB_MAX_SKEW) return fail("This presentation is too old. Ask the holder to share again.");
+      if (typeof kb.payload.iat !== "number" || Math.abs((input.presentedAt ?? now) - kb.payload.iat) > KB_MAX_SKEW) return fail("This presentation is too old. Ask the holder to share again.");
       set("holder_binding", "pass", "The holder approved this exact request with their own key.");
     } catch { fail("The presenter couldn't prove they hold this credential."); }
   })();

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Gate } from "@/components/shell";
 import { Button, Empty, Field, Hash, Issuer, Loading, Modal, Notice, Pill, Tabs, TxButton } from "@/components/ui";
 import { api, sentence, when } from "@/lib/api";
+import { WalletConnect } from "@/components/wallet-connect";
 import { useApp, useLoad, type Tx } from "@/lib/app";
 
 type Reason = { category: string; narrative: string; sensitive: boolean };
@@ -79,6 +80,10 @@ export default function Council() {
   const { me, config } = useApp();
   const { data, error, reload } = useLoad<any>(me.council ? "/council/queue" : null, 5000);
   const [tab, setTab] = useState("proposals"), [open, setOpen] = useState<any>(null);
+  if (me.user && !me.council) return (
+    <div className="mx-auto max-w-md"><h1 className="mb-1">For Council members</h1>
+      <div className="card mt-4 space-y-4"><p>{me.wallet ? "This wallet doesn't hold a Council seat. Switch to the right account in your wallet, then change it here." : "Connect the wallet that holds your Council seat. You'll sign a message, which costs nothing."}</p><WalletConnect /></div></div>
+  );
   if (!me.council) return <Gate ok={false} title="For Council members" text="Sign in and connect a wallet that holds a Council seat.">{null}</Gate>;
   if (!data) return <Loading error={error} retry={reload} />;
   const { council, proposals, applications } = data;
