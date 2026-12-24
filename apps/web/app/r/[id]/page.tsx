@@ -5,9 +5,9 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Gate } from "@/components/shell";
-import { Button, Empty, Loading, Notice, Pill } from "@/components/ui";
+import { Button, Empty, HomeLink, Loading, Notice, Pill } from "@/components/ui";
 import { api, when } from "@/lib/api";
-import { homeFor, useApp, useLoad } from "@/lib/app";
+import { useApp, useLoad } from "@/lib/app";
 import { remember, usable } from "@/lib/holder";
 import { useWallet } from "@/lib/use-wallet";
 
@@ -25,7 +25,12 @@ function Consent() {
   if (!r && (error?.type === "request-already-used" || error?.type === "request-expired")) return (
     <div className="mx-auto max-w-md py-8 text-center"><h1 className="mb-2">{error.type === "request-expired" ? "This request has expired" : "This request has been answered"}</h1>
       <p className="mb-6 text-muted">{error.type === "request-expired" ? "Ask the verifier for a new link or QR code." : "Each request can be answered only once. If you shared a credential here, it's listed under Shared in your wallet. The verifier can see the result in their own account."}</p>
-      <Link className="link" href={homeFor(me)}>{homeFor(me) === "/wallet" ? "Go to my wallet" : "Go to my home page"}</Link></div>
+      <HomeLink /></div>
+  );
+  if (!r && error?.status === 404) return (
+    <div className="mx-auto max-w-md py-8 text-center"><h1 className="mb-2">This link doesn&apos;t work here</h1>
+      <p className="mb-6 text-muted">{config.demo ? "It may come from an earlier copy of this demo, or from before a reset. Start again from your home page." : "Check that you opened the whole link, or ask the verifier for a new one."}</p>
+      <HomeLink /></div>
   );
   if (r?.mine) return (
     <div className="mx-auto max-w-md py-8 text-center">{finished ? <p role="status">Opening the result…</p> : <><h1 className="mb-2">This is your own request</h1><p className="mb-6 text-muted">The candidate answers it here, signed in to their own wallet.{config.demo && " In this demo, choose Sneha Reddy in the menu at the top."}</p><Link className="link" href={`/verifier/${id}`}>See its status</Link></>}</div>

@@ -6,6 +6,9 @@ import { message } from "@/lib/api";
 import { useApp } from "@/lib/app";
 import { Button, Seal } from "./ui";
 
+/** Switching person keeps an open claim or request for the holder, and an open request for the employer. Anyone else goes to their own page. */
+const staysOn = (home: string, path: string) => (home === "/wallet" && /^\/(claim|r)\//.test(path)) || (home === "/verifier" && path.startsWith("/r/"));
+
 export function Shell({ children }: { children: ReactNode }) {
   const { config, me, actAs, signOut, toast } = useApp();
   const path = usePathname(), router = useRouter();
@@ -25,7 +28,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
             <label htmlFor="persona">Demo: act as</label>
             <select id="persona" value={current?.id ?? ""} className="min-h-9 max-w-full rounded-md border border-white/30 bg-ink px-2 text-white"
-              onChange={async (e) => { const p = config.personas.find((x) => x.id === e.target.value); if (!p) return; try { await actAs(p); if (!/^\/(claim|r)\//.test(path)) router.push(p.home); } catch (x) { toast(message(x), true); } }}>
+              onChange={async (e) => { const p = config.personas.find((x) => x.id === e.target.value); if (!p) return; try { await actAs(p); if (!staysOn(p.home, path)) router.push(p.home); } catch (x) { toast(message(x), true); } }}>
               <option value="" disabled>Choose a person…</option>
               {config.personas.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.role}</option>)}
             </select>

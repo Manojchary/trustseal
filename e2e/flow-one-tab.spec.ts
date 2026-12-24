@@ -14,7 +14,7 @@ test("the whole demo works in one tab by switching people", async ({ browser }) 
   await expect(p.getByText("already been claimed", { exact: false })).toBeVisible();
   await expect(p.getByRole("link", { name: "Go to my wallet" })).toBeVisible();
   await be("eit");
-  await expect(p.getByRole("link", { name: "Go to my home page" })).toHaveAttribute("href", "/issuer");
+  await expect(p).toHaveURL(/\/issuer$/); // these links are of no use to them, so they go home
   await publish(p);
   await be("acme");
   await expect(p).toHaveURL(/\/verifier$/);
@@ -36,6 +36,6 @@ test("the whole demo works in one tab by switching people", async ({ browser }) 
   await expect(p.getByRole("heading", { name: "This request has been answered" })).toBeVisible();
   await expect(p.getByRole("link", { name: "Go to my wallet" })).toBeVisible();
   await be("council1");
-  await expect(p.getByRole("link", { name: "Go to my home page" })).toHaveAttribute("href", "/council");
+  await expect(p).toHaveURL(/\/council$/); // these links are of no use to them, so they go home
   expect((p as any).problems).toEqual([]);
 });

@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Button, Issuer, Loading, Notice } from "@/components/ui";
-import { homeFor, useApp, useLoad } from "@/lib/app";
+import { Button, HomeLink, Issuer, Loading, Notice } from "@/components/ui";
+import { useApp, useLoad } from "@/lib/app";
 import { claim } from "@/lib/holder";
 
 export default function Claim() {
@@ -10,7 +10,7 @@ export default function Claim() {
   const { me, config, toast } = useApp();
   const router = useRouter();
   const { data: c, error, reload } = useLoad<any>(`/claims/${token}?as=${me.user?.id ?? ""}`);
-  if (!c) return <div className="mx-auto max-w-md"><Loading error={error} retry={reload} />{error && me.user && <Link className="link mt-4 inline-block" href={homeFor(me)}>{homeFor(me) === "/wallet" ? "Go to my wallet" : "Go to my home page"}</Link>}</div>;
+  if (!c) return <div className="mx-auto max-w-md"><Loading error={error} retry={reload} />{error && error.status !== 404 && me.user && <p className="mt-4"><HomeLink /></p>}</div>;
   return (
     <div className="mx-auto max-w-md">
       <h1 className="mb-6">You&apos;ve been issued a credential</h1>

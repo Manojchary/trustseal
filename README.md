@@ -164,6 +164,7 @@ The contracts, API, database and web app are now all working together. Go on to 
 | `Local chain stopped (code 3221225781)` | Windows is missing a Microsoft component. Install the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe), then try again. |
 | `npm ci` fails or stops halfway | Delete the `node_modules` folder and run it again. If the project is in OneDrive, move it out first. |
 | "Open TrustSeal at http://localhost:3000 and try again" | The address bar shows `127.0.0.1`. Use `localhost`. |
+| "This link doesn't work here" | The browser tab is on a link from an earlier copy, or from before a reset. Click the **TrustSeal** logo and start from Test 1. |
 | "This request has expired" | Requests last 10 minutes. Create a new one as Priya. |
 
 ## Test it yourself
@@ -276,7 +277,7 @@ These need Node.js. Stop the app before running the browser tests.
 |---|---|
 | `npm test` | 63 tests of verification, mail and data handling |
 | `npm run contracts:test` | 23 smart contract tests, including random inputs |
-| `npm run e2e` | 21 tests in a real browser, including the three tests above, accessibility and phone sizes. Run `npx playwright install chromium` once first. On Windows it uses Edge instead. |
+| `npm run e2e` | 22 tests in a real browser, including the three tests above, accessibility and phone sizes. Run `npx playwright install chromium` once first. On Windows it uses Edge instead. |
 
 ## Send real emails
 

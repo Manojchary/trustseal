@@ -1,8 +1,9 @@
 "use client";
 import { AlertTriangle, Check, CircleHelp, Copy, Loader2, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { message } from "@/lib/api";
-import { useApp, type Tx } from "@/lib/app";
+import { homeFor, useApp, type Tx } from "@/lib/app";
 
 const styles = {
   primary: "bg-brand text-white hover:bg-[#172e6e]", secondary: "border border-slate-400 bg-white text-ink hover:bg-slate-50",
@@ -59,7 +60,14 @@ export function Issuer({ name, domain, status }: { name: string; domain: string;
 export function Empty({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return <div className="rounded-xl border border-dashed border-slate-300 px-6 py-10 text-center text-muted"><p className="mx-auto max-w-md">{children}</p>{action && <div className="mt-4">{action}</div>}</div>;
 }
+/** The way out of a page that can't be shown. */
+export function HomeLink() {
+  const { me } = useApp(), href = me.user ? homeFor(me) : "/";
+  return <Link className="link" href={href}>{href === "/wallet" ? "Go to my wallet" : "Go to my home page"}</Link>;
+}
 export function Loading({ error, retry }: { error?: any; retry?: () => unknown }) {
+  // Trying again can't find something that isn't there, so offer a way out instead.
+  if (error?.status === 404) return <div className="card border-danger/40" role="alert"><p className="mb-3">{message(error)}</p><HomeLink /></div>;
   if (error) return <div className="card border-danger/40" role="alert"><p className="mb-3">{message(error)}</p>{retry && <Button kind="secondary" small onClick={retry}>Try again</Button>}</div>;
   return <div role="status" aria-label="Loading" className="space-y-3">{[1, 2, 3].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-slate-200/60" />)}</div>;
 }
